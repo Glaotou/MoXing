@@ -1,0 +1,25 @@
+# Build output
+/build/
+/墨行.exe
+/墨行.ico
+/墨行便携版/
+/墨行便携版.zip
+
+# User and IDE files
+*.log
+*.tmp
+*.user
+*.suo
+*.cache
+.vs/
+.idea/
+
+# Python caches, if helper scripts are added later
+__pycache__/
+*.pyc
+
+# Local secrets and environment files
+.env
+.env.*
+*.pem
+*.key

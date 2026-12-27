@@ -1,0 +1,497 @@
+﻿using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+public enum TimeUnit { 毫秒, 秒, 分, 时 }
+public enum WheelScope { 关闭, 当前窗口, 全屏 }
+
+/// <summary>在独立消息线程上监听全局滚轮，避免界面线程繁忙时低级钩子超时失效。</summary>
+sealed class GlobalWheelHook
+{
+    delegate IntPtr HookProc(int code,IntPtr message,IntPtr data);
+    [StructLayout(LayoutKind.Sequential)] struct HookPoint{public int X,Y;}
+    [StructLayout(LayoutKind.Sequential)] struct HookData{public HookPoint Point;public uint MouseData,Flags,Time;public IntPtr Extra;}
+    [DllImport("user32.dll",SetLastError=true)] static extern IntPtr SetWindowsHookEx(int hook,HookProc callback,IntPtr module,uint thread);
+    [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr hook);
+    [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hook,int code,IntPtr message,IntPtr data);
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
+    readonly HookProc callback;
+    IntPtr handle=IntPtr.Zero;
+    volatile bool installed;
+    System.Threading.Thread thread;
+    System.Windows.Threading.Dispatcher pump;
+    public Func<int,int,int,bool> Wheel;
+    public bool Installed{get{return installed;}}
+    public GlobalWheelHook(){callback=Callback;}
+    public void Install(){Post(DoInstall);}
+    public void Uninstall(){if(pump!=null)Post(DoUninstall);}
+    public void Reinstall(){Post(delegate{DoUninstall();DoInstall();});}
+    public void Shutdown(){
+        var dispatcher=pump;if(dispatcher==null)return;
+        try{dispatcher.BeginInvoke(new Action(DoUninstall));dispatcher.BeginInvokeShutdown(System.Windows.Threading.DispatcherPriority.Normal);}catch{}
+    }
+    void Post(Action action){
+        try{EnsureThread();pump.BeginInvoke(action);}catch{}
+    }
+    void EnsureThread(){
+        if(thread!=null)return;
+        var ready=new System.Threading.ManualResetEvent(false);
+        var worker=new System.Threading.Thread(delegate(){pump=System.Windows.Threading.Dispatcher.CurrentDispatcher;ready.Set();System.Windows.Threading.Dispatcher.Run();});
+        worker.Name="MoXing global wheel hook";worker.IsBackground=true;worker.SetApartmentState(System.Threading.ApartmentState.STA);worker.Start();ready.WaitOne();thread=worker;
+    }
+    void DoInstall(){
+        if(handle!=IntPtr.Zero)return;
+        try{handle=SetWindowsHookEx(14,callback,GetModuleHandle(null),0);}catch{handle=IntPtr.Zero;}
+        installed=handle!=IntPtr.Zero;
+    }
+    void DoUninstall(){
+        if(handle==IntPtr.Zero)return;
+        try{UnhookWindowsHookEx(handle);}catch{}
+        handle=IntPtr.Zero;
+        installed=false;
+    }
+    IntPtr Callback(int code,IntPtr message,IntPtr data){
+        if(code>=0&&message.ToInt64()==0x020A){
+            try{
+                HookData info=(HookData)Marshal.PtrToStructure(data,typeof(HookData));
+                int delta=unchecked((short)((info.MouseData>>16)&0xffff));
+                Func<int,int,int,bool> handler=Wheel;
+                if(delta!=0&&handler!=null&&handler(info.Point.X,info.Point.Y,delta))return new IntPtr(1);
+            }catch{}
+        }
+        return CallNextHookEx(handle,code,message,data);
+    }
+}
+
+partial class Strip
+{
+    readonly Timer idle = new Timer();
+    readonly Timer cue = new Timer();
+    readonly Timer hover = new Timer { Interval = 50 };
+    readonly Timer chrome = new Timer { Interval = 30000 };
+    readonly Timer systemTheme = new Timer { Interval = 1000 };
+    readonly Timer wipeTimer = new Timer { Interval = 15 };
+    readonly Stopwatch cueClock = new Stopwatch();
+    readonly Stopwatch hideClock = new Stopwatch(), closeClock = new Stopwatch();
+    readonly Stopwatch wheelClock = new Stopwatch();
+    long hideAfter, closeAfter;
+    bool hideFired, editing, previewOuter, previewPanel;
+
+    static int Clamp(int value, int low, int high)
+    {
+        return Math.Max(low, Math.Min(high, value));
+    }
+
+    static void NormalizeNewOptions(Preferences p)
+    {
+        if(Array.IndexOf(Preferences.下划线选项,p.下划线样式??"")<0)p.下划线样式="无";
+        if(!p.自定义界面颜色)AppPalettes.Apply(p,AppPalettes.Default(p.日间模式));
+        if (!Enum.IsDefined(typeof(TurnMode), p.翻页方式)) p.翻页方式 = TurnMode.整页;
+        if (!Enum.IsDefined(typeof(TurnMode), p.自动翻页方式)) p.自动翻页方式 = TurnMode.擦除;
+        if (!Enum.IsDefined(typeof(TimeUnit), p.隐藏单位)) p.隐藏单位 = TimeUnit.分;
+        if (!Enum.IsDefined(typeof(TimeUnit), p.关闭单位)) p.关闭单位 = TimeUnit.分;
+        if (!Enum.IsDefined(typeof(WheelScope), p.滚轮控制)) p.滚轮控制 = WheelScope.当前窗口;
+        p.滚轮间隔 = Math.Max(0,p.滚轮间隔);
+        p.自动隐藏 = Math.Max(0, p.自动隐藏);
+        p.自动关闭 = Math.Max(0, p.自动关闭);
+        p.每次翻行数 = Math.Max(1,p.每次翻行数);
+        p.每次位移 = Math.Max(0,Math.Min(Int32.MaxValue,Math.Round(p.每次位移,2,MidpointRounding.AwayFromZero)));
+        p.自动每次翻行数 = Math.Max(1,p.自动每次翻行数);
+        p.自动滚动距离 = Math.Max(0,Math.Min(Int32.MaxValue,Math.Round(p.自动滚动距离,2,MidpointRounding.AwayFromZero)));
+        p.每行毫秒 = Clamp(p.每行毫秒, 0, Int32.MaxValue);
+        p.朗读语音 = (p.朗读语音 ?? "").Trim();
+        if (p.朗读语音.Length > 0 && Array.IndexOf(InstalledSpeechVoices(), p.朗读语音) < 0) p.朗读语音 = "";
+        p.擦除线不透明度 = Math.Max(0,p.擦除线不透明度);
+        p.行高 = Math.Max(1,p.行高);
+        p.行间距 = Math.Max(-20,p.行间距);
+        p.字矩 = Math.Max(-20,p.字矩);
+        p.段矩 = Math.Max(-20,p.段矩);
+        p.进度条高度 = Math.Max(1,p.进度条高度);
+        p.进度条不透明度 = Math.Max(0,p.进度条不透明度);
+        if (Array.IndexOf(Preferences.页眉页脚选项, p.页眉内容) < 0) p.页眉内容 = "章节";
+        if (Array.IndexOf(Preferences.页眉页脚选项, p.页脚内容) < 0) p.页脚内容 = "页码";
+        if (p.页眉位置 != "左" && p.页眉位置 != "中" && p.页眉位置 != "右") p.页眉位置 = "左";
+        if (p.页脚位置 != "左" && p.页脚位置 != "中" && p.页脚位置 != "右") p.页脚位置 = "右";
+        p.页眉左=NormalizeHeaderFooterSlot(p.页眉左);p.页眉中=NormalizeHeaderFooterSlot(p.页眉中);p.页眉右=NormalizeHeaderFooterSlot(p.页眉右);
+        p.页脚左=NormalizeHeaderFooterSlot(p.页脚左);p.页脚中=NormalizeHeaderFooterSlot(p.页脚中);p.页脚右=NormalizeHeaderFooterSlot(p.页脚右);
+        if(Array.IndexOf(Preferences.字重选项,p.字重)<0)p.字重="常规";
+        p.边线高度 = Math.Max(1,p.边线高度);
+        p.边线长度 = Math.Max(4,p.边线长度);
+        p.循环间隔 = Math.Max(20,p.循环间隔);
+        p.变色频率 = Clamp(p.变色频率, 1, 5);
+        p.边线时长 = Math.Max(100,p.边线时长);
+    }
+
+    static string NormalizeHeaderFooterSlot(string value)
+    {
+        return String.IsNullOrEmpty(value)||Array.IndexOf(Preferences.页眉页脚选项,value)>=0?value:"";
+    }
+
+    static long Milliseconds(int value, TimeUnit unit)
+    {
+        switch (unit)
+        {
+            case TimeUnit.秒: return value * 1000L;
+            case TimeUnit.分: return value * 60000L;
+            case TimeUnit.时: return value * 3600000L;
+            default: return value;
+        }
+    }
+
+    void InitTimers()
+    {
+        idle.Tick += delegate { CheckIdle(); };
+        cue.Tick += delegate
+        {
+            long elapsed = cueClock.ElapsedMilliseconds;
+            if (elapsed >= opt.边线时长) cue.Stop();
+            else
+            {
+                long interval = Math.Max(1, opt.循环间隔),next=(elapsed/interval+1)*interval;
+                cue.Interval = (int)Math.Max(1L, Math.Min(opt.边线时长, next) - elapsed);
+            }
+            Repaint();
+        };
+        wipeTimer.Tick+=delegate{PaintWipeFrame();};
+        hover.Tick += delegate
+        {
+            if (!Visible || !mouseAwayHidden || userAwayHidden || pass || editing) return;
+            Point pt = PointToClient(Control.MousePosition);
+            // Sample modifiers only on actual movement inside the old window bounds.
+            bool moved=TrackMouseMovement(pt);
+            if (ClientRectangle.Contains(pt) && (moved || opt.鼠标移入按键=="MouseButton")) RevealMouse();
+        };
+        chrome.Tick += delegate { bool header=HasHeaderContent&&(opt.页眉左=="时间"||opt.页眉中=="时间"||opt.页眉右=="时间"),footer=HasFooterContent&&(opt.页脚左=="时间"||opt.页脚中=="时间"||opt.页脚右=="时间");if(header||footer)Repaint(); };
+        chrome.Start();
+        systemTheme.Tick+=delegate{SyncSystemTheme();};
+        systemTheme.Start();
+        Disposed += delegate { idle.Dispose(); cue.Dispose(); hover.Dispose(); chrome.Dispose(); systemTheme.Dispose(); wipeTimer.Dispose(); };
+    }
+
+    void StartIdle()
+    {
+        hideAfter = Milliseconds(opt.自动隐藏, opt.隐藏单位);
+        closeAfter = Milliseconds(opt.自动关闭, opt.关闭单位);
+        PageTurned();
+    }
+
+    void UpdateDeadlines()
+    {
+        long hide = Milliseconds(opt.自动隐藏, opt.隐藏单位);
+        long close = Milliseconds(opt.自动关闭, opt.关闭单位);
+        if (hide != hideAfter)
+        {
+            hideAfter = hide;
+            hideFired = false;
+            hideClock.Restart();
+        }
+        if (close != closeAfter)
+        {
+            closeAfter = close;
+            closeClock.Restart();
+        }
+        ScheduleIdle();
+    }
+
+    void PageTurned()
+    {
+        hideClock.Restart();
+        closeClock.Restart();
+        hideFired = false;
+        ScheduleIdle();
+    }
+
+    // One wake-up for two independent deadlines. Hiding never changes the close clock.
+    void ScheduleIdle()
+    {
+        idle.Stop();
+        long due = closeAfter > 0 ? closeAfter - closeClock.ElapsedMilliseconds : long.MaxValue;
+        if (!hideFired && hideAfter > 0) due = Math.Min(due, hideAfter - hideClock.ElapsedMilliseconds);
+        if (due == long.MaxValue || editing) return;
+        idle.Interval = (int)Math.Max(1L, Math.Min(int.MaxValue, due));
+        idle.Start();
+    }
+
+    void CheckIdle()
+    {
+        idle.Stop();
+        if (editing || Disposing || IsDisposed) return;
+        if (closeAfter > 0 && closeClock.ElapsedMilliseconds >= closeAfter)
+        {
+            Close();
+            return;
+        }
+        if (hideAfter > 0 && !hideFired && hideClock.ElapsedMilliseconds >= hideAfter)
+        {
+            hideFired = true;
+            HideReader();
+        }
+        ScheduleIdle();
+    }
+
+    double CuePhase { get { return (cueClock.ElapsedMilliseconds/(double)Math.Max(1,opt.循环间隔))%4.0; } }
+
+    void StartCue()
+    {
+        if (!Visible || !opt.启动边线 || userAwayHidden) return;
+        ShowBorderCue();
+    }
+    void ShowBorderCue()
+    {
+        if (!Visible || userAwayHidden || IsDisposed) return;
+        cueClock.Restart();
+        cue.Interval = Math.Max(1,Math.Min(opt.边线时长, opt.循环间隔));
+        cue.Start();
+        Repaint();
+    }
+
+    bool ContentHidden { get { return userAwayHidden || (mouseAwayHidden && !previewOuter && !previewPanel); } }
+    void HideOnLeave()
+    {
+        if (!opt.鼠标移出隐藏正文 || userAwayHidden || mouseAwayHidden) return;
+        mouseAwayHidden = true;
+        Repaint();
+    }
+
+    const int Transparent = 0x20;
+    void SyncPointer()
+    {
+        bool through = pass || userAwayHidden || mouseAwayHidden;
+        int style = GetWindowLong(Handle, -20);
+        if (((style & Transparent) != 0) != through)
+            SetWindowLong(Handle, -20, through ? style | Transparent : style & ~Transparent);
+        bool watch = mouseAwayHidden && !pass && !userAwayHidden && !editing;
+        if (watch && !hover.Enabled)
+        {
+            mouseLastPosition = PointToClient(Control.MousePosition);
+            mousePositionKnown = true;
+        }
+        hover.Enabled = watch;
+    }
+
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, int msg, IntPtr wp, IntPtr lp);
+    GlobalWheelHook wheelHook;
+    volatile bool wheelHookReady;
+    readonly int processId=Process.GetCurrentProcess().Id;
+    bool OnGlobalWheel(int x,int y,int delta){
+        if(!wheelHookReady||(GetAsyncKeyState(0x11)&0x8000)!=0)return false;
+        IntPtr under=WindowFromPoint(new Point(x,y));
+        if(under!=IntPtr.Zero){uint pid;GetWindowThreadProcessId(under,out pid);if(pid==(uint)processId)return false;}
+        try{BeginInvoke(new Action(delegate{if(wheelHookReady)TryWheelTurn(delta,true);}));}catch{return false;}
+        return true;
+    }
+    void UpdateWheelHook(){
+        if(wheelHook==null)return;
+        bool wanted=opt!=null&&opt.滚轮控制==WheelScope.全屏&&Visible&&!editing&&!IsDisposed&&!Disposing;
+        wheelHookReady=wanted;
+        if(wanted)wheelHook.Install();else wheelHook.Uninstall();
+    }
+    bool TryWheelTurn(int delta,bool fromGlobalHook){
+        if(opt==null||userAwayHidden||IsDisposed||Disposing||(ModifierKeys&Keys.Control)!=0||delta==0)return false;
+        WheelScope scope=opt.滚轮控制;
+        if(scope==WheelScope.关闭)return false;
+        if(fromGlobalHook&&(scope!=WheelScope.全屏||!Visible))return false;
+        if(!fromGlobalHook&&scope==WheelScope.当前窗口){
+            if(ContentHidden||pass)return false;
+        }
+        int interval=Math.Max(0,opt.滚轮间隔);
+        if(interval>0&&wheelClock.IsRunning&&wheelClock.ElapsedMilliseconds<interval)return false;
+        if(interval>0)wheelClock.Restart();else wheelClock.Reset();
+        if(delta<0)MoveRight();else MoveLeft();
+        return true;
+    }
+    bool AdjustBackgroundOpacity(int delta){
+        if(opt==null||IsDisposed||Disposing||editing||delta==0)return false;
+        double next=Math.Max(0,Math.Min(100,opt.不透明度+(delta>0?5:-5)));
+        if(Math.Abs(next-opt.不透明度)<0.0001)return true;
+        opt.不透明度=next;
+        ApplyPreferences(true);
+        return true;
+    }
+    bool RouteWheel(ref Message m)
+    {
+        long coords = m.LParam.ToInt64();
+        Point at = new Point((short)coords, (short)(coords >> 16));
+        bool control = (m.WParam.ToInt64() & 8) != 0;
+        if(control && Visible && !editing && Bounds.Contains(at) && WindowFromPoint(at) == Handle){
+            int delta=unchecked((short)((m.WParam.ToInt64()>>16)&0xffff));
+            AdjustBackgroundOpacity(delta);
+            m.Result=IntPtr.Zero;
+            return true;
+        }
+        bool local = !control && Visible && Bounds.Contains(at) && WindowFromPoint(at) == Handle &&
+            ((opt.滚轮控制 == WheelScope.当前窗口 && !pass && !ContentHidden) || opt.滚轮控制 == WheelScope.全屏);
+        if (local)
+            return false;
+        // Some Windows configurations route wheel messages to the focused window.
+        // Resolve the actual underlying recipient without hooking any global input.
+        int style = GetWindowLong(Handle, -20);
+        bool exclude = Bounds.Contains(at) && (style & Transparent) == 0;
+        IntPtr target;
+        try
+        {
+            if (exclude) SetWindowLong(Handle, -20, style | Transparent);
+            target = WindowFromPoint(at);
+        }
+        finally { if (exclude) SetWindowLong(Handle, -20, style); }
+        if (target != IntPtr.Zero && target != Handle)
+            PostMessage(target, m.Msg, m.WParam, m.LParam);
+        m.Result = IntPtr.Zero;
+        return true;
+    }
+
+    [Flags] enum Edges { None = 0, Left = 1, Right = 2, Top = 4, Bottom = 8 }
+    Edges edges;
+    bool dragging;
+    bool draggingWipe;
+    Point downAt;
+    Rectangle initialBounds;
+    int initialRows;
+    bool initialMulti;
+    Edges ResizeEdges(Point at)
+    {
+        int x = at.X - margin, y = at.Y - margin;
+        int w = Width - margin * 2, h = Height - margin * 2;
+        int band = Math.Min(6, Math.Max(2, h / 4));
+        if (x < -band || x > w + band || y < -band || y > h + band) return Edges.None;
+        Edges side = x <= band ? Edges.Left : x >= w - band ? Edges.Right : Edges.None;
+        return side | (y <= band ? Edges.Top : y >= h - band ? Edges.Bottom : Edges.None);
+    }
+    static Cursor EdgeCursor(Edges side)
+    {
+        switch (side)
+        {
+            case Edges.Left: case Edges.Right: return Cursors.SizeWE;
+            case Edges.Top: case Edges.Bottom: return Cursors.SizeNS;
+            case Edges.Top | Edges.Left: case Edges.Bottom | Edges.Right: return Cursors.SizeNWSE;
+            case Edges.Top | Edges.Right: case Edges.Bottom | Edges.Left: return Cursors.SizeNESW;
+            default: return Cursors.Default;
+        }
+    }
+    protected override bool IsInputKey(Keys keyData)
+    {
+        if (keyData == Keys.Left || keyData == Keys.Right || keyData == Keys.Up || keyData == Keys.Down)
+            return true;
+        return base.IsInputKey(keyData);
+    }
+
+    void InitPointer()
+    {
+        wheelHook=new GlobalWheelHook{Wheel=OnGlobalWheel};
+        Activated+=delegate{if(wheelHookReady)wheelHook.Reinstall();};
+        Disposed+=delegate{wheelHookReady=false;if(wheelHook!=null){wheelHook.Shutdown();wheelHook=null;}};
+        MouseWheel += (s, e) =>
+        {
+            if((ModifierKeys&Keys.Control)!=0){AdjustBackgroundOpacity(e.Delta);return;}
+            TryWheelTurn(e.Delta,false);
+        };
+        MouseDown += (s, e) =>
+        {
+            if (e.Button != MouseButtons.Left || ContentHidden || pass) return;
+            Focus();
+            if(opt.翻页方式==TurnMode.擦除&&WipeLineHit(e.Location)){dragging=true;draggingWipe=true;Capture=true;Cursor=WipeHorizontal?Cursors.SizeWE:Cursors.SizeNS;return;}
+            draggingWipe=false;
+            edges = ResizeEdges(e.Location);
+            initialBounds = Bounds;
+            initialRows = opt.显示行数;
+            initialMulti = opt.多行模式;
+            downAt = PointToScreen(e.Location);
+            dragging = true;
+            Capture = true;
+        };
+        MouseMove += (s, e) =>
+        {
+            if (!dragging) { Cursor = WipeLineHit(e.Location) ? (WipeHorizontal?Cursors.SizeWE:Cursors.SizeNS) : EdgeCursor(ResizeEdges(e.Location)); return; }
+            if(draggingWipe){DragWipeLine(e.Location);return;}
+            if (e.Button != MouseButtons.Left) return;
+            Point at = PointToScreen(e.Location);
+            int dx = at.X - downAt.X, dy = at.Y - downAt.Y;
+            if (edges == Edges.None)
+                Location = new Point(initialBounds.X + dx, initialBounds.Y + dy);
+            else ResizePanel(dx, dy);
+        };
+        MouseUp += delegate { EndDrag(); };
+        MouseCaptureChanged += delegate { if (!Capture) EndDrag(); };
+    }
+
+    void ResizePanel(int dx, int dy)
+    {
+        bool left = (edges & Edges.Left) != 0, top = (edges & Edges.Top) != 0;
+        Point target = Location;
+        int targetWidth = Width;
+        if ((edges & (Edges.Left | Edges.Right)) != 0)
+        {
+            int extras = margin * 2 + padLeft + padRight;
+            int width = initialBounds.Width - extras + (left ? -dx : dx);
+            int min = MinimumLogicalWidth;
+            int max = Math.Max(1600, (int)(Screen.FromControl(this).Bounds.Width / 1.2));
+            if (opt.翻页方式 != TurnMode.像素位移)
+            {
+                var area = Screen.FromRectangle(initialBounds).WorkingArea;
+                int room = left ? initialBounds.Right - area.Left : area.Right - initialBounds.Left;
+                max = Math.Min(max, (int)((room - margin - padLeft - padRight) / 1.2));
+            }
+            opt.宽度 = Clamp((int)Math.Round(width / 1.2), min, max);
+            targetWidth = (int)Math.Round(opt.宽度 * 1.2) + extras;
+            if (left) target.X = initialBounds.Right - targetWidth;
+        }
+        if ((edges & (Edges.Top | Edges.Bottom)) != 0)
+        {
+            // Resize the viewport from the original bounds, keeping line metrics fixed.
+            int original = initialBounds.Height - margin * 2 - padTop - padBottom;
+            int bands = HeaderBand + FooterBand;
+            int minimum = MinimumReadingHeight;
+            int limit = (int)Math.Min(AvailableTextHeight,Math.Min(Int32.MaxValue,(long)bands+50L*Step));
+            if (opt.翻页方式 != TurnMode.像素位移)
+            {
+                Rectangle area = Screen.FromRectangle(initialBounds).WorkingArea;
+                int room = top ? initialBounds.Bottom - area.Top : area.Bottom - initialBounds.Top;
+                limit = Math.Min(limit, room - 2 * margin - padTop - padBottom);
+            }
+            int height = Clamp(original + (top ? -dy : dy), minimum, limit);
+            // Snap to a whole row while dragging, including at the work-area limit.
+            if (opt.翻页方式 != TurnMode.像素位移)
+            {
+                int maxRows = Math.Max(1,(limit-bands)/Step);
+                int rows = Clamp((height - bands + Step / 2) / Step,1,maxRows);
+                height = bands + rows * Step;
+            }
+            int bodyHeight = Math.Max(1,height - bands);
+            int fullRows = Math.Max(1,bodyHeight / Step);
+            opt.多行模式 = fullRows > 1;
+            opt.显示行数 = opt.多行模式 ? fullRows : initialRows;
+            opt.末行可见像素 = bodyHeight % Step;
+            opt.阅读高度 = height;
+            if (top) target.Y = initialBounds.Bottom - TextHeight - padTop - padBottom - margin * 2;
+        }
+        if ((edges & (Edges.Left | Edges.Right)) != 0 || opt.多行模式 != initialMulti) history.Clear();
+        LayoutWindow(target, targetWidth, LayoutPage);
+    }
+    int MinimumReadingHeight { get { return (int)Math.Min(Int32.MaxValue,(long)Step + HeaderBand + FooterBand); } }
+    int MinimumContentWidth { get { return Math.Max(1,(int)Math.Ceiling(LineWidth("中")+10)); } }
+    int MinimumLogicalWidth { get { return Math.Max(1,(int)Math.Ceiling(MinimumContentWidth / 1.2)); } }
+
+    void EndDrag()
+    {
+        if (!dragging) return;
+        if(draggingWipe){dragging=false;draggingWipe=false;if(Capture)Capture=false;Cursor=Cursors.Default;FinishWipeDrag();return;}
+        dragging = false;
+        if (Capture) Capture = false;
+        if (edges != Edges.None)
+        {
+            if (opt.翻页方式 != TurnMode.像素位移)
+            {
+                var area = Screen.FromControl(this).WorkingArea;
+                Left = Clamp(Left,area.Left-margin,area.Right-Width+margin);
+                Top = Clamp(Top,area.Top-margin,area.Bottom-Height+margin);
+            }
+            StoreOptions(); Save();
+        }
+        edges = Edges.None;
+        Cursor = Cursors.Default;
+        if (!Bounds.Contains(Control.MousePosition)) HideOnLeave();
+    }
+}
