@@ -87,6 +87,10 @@ partial class Strip
     static void NormalizeNewOptions(Preferences p)
     {
         if(Array.IndexOf(Preferences.下划线选项,p.下划线样式??"")<0)p.下划线样式="无";
+        p.下划线不透明度=Math.Max(0,Math.Min(100,p.下划线不透明度));
+        p.下划线间隔=Math.Max(0,Math.Min(1000,p.下划线间隔));
+        p.阅读边框高度=Math.Max(0,Math.Min(1000,p.阅读边框高度));
+        p.阅读边框不透明度=Math.Max(0,Math.Min(100,p.阅读边框不透明度));
         if(!p.自定义界面颜色)AppPalettes.Apply(p,AppPalettes.Default(p.日间模式));
         if (!Enum.IsDefined(typeof(TurnMode), p.翻页方式)) p.翻页方式 = TurnMode.整页;
         if (!Enum.IsDefined(typeof(TurnMode), p.自动翻页方式)) p.自动翻页方式 = TurnMode.擦除;

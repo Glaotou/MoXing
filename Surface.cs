@@ -150,7 +150,11 @@ partial class Strip {
  bool HasUnderline{get{return !String.IsNullOrEmpty(opt.下划线样式)&&opt.下划线样式!="无";}}
  double UnderlineThickness{get{return Math.Max(1,Math.Min(1000,opt.下划线高度));}}
  double UnderlineDistance{get{return Math.Max(0,Math.Min(10000,opt.下划线距离));}}
- double WaveAmplitude{get{return Math.Min(12,Math.Max(1.5,UnderlineThickness*0.8));}}
+ double UnderlineAlpha{get{return Math.Max(0,Math.Min(100,opt.下划线跟随文字透明度?opt.文字不透明度:opt.下划线不透明度));}}
+ double UnderlineGap{get{return Math.Max(0,Math.Min(1000,opt.下划线间隔));}}
+ // 高度只控制线宽，波浪振幅与波长不再随“下划线高度”变化。
+ double WaveAmplitude{get{return 2;}}
+ double WaveLength{get{return 10+UnderlineGap;}}
  double UnderlineDepth{get{
   if(opt.下划线样式=="双横线")return 2*UnderlineThickness+2;
   return UnderlineThickness+(opt.下划线样式=="波浪线"?WaveAmplitude:0);
@@ -172,7 +176,7 @@ partial class Strip {
  {
   if(!HasUnderline||width<=0)return;
   string style=opt.下划线样式;
-  M.Brush ink=Ink(opt.下划线颜色,opt.文字不透明度);
+  M.Brush ink=Ink(opt.下划线颜色,UnderlineAlpha);
   double thickness=UnderlineThickness;
   double top=Math.Min(Math.Round(y+measure.Baseline+UnderlineDistance),Math.Floor(bottom-UnderlineDepth));
   double firstCenter=top+thickness/2.0,end=x+width;
@@ -184,7 +188,7 @@ partial class Strip {
   }
   if(style=="波浪线"){
    double amplitude=WaveAmplitude;
-   double wavelength=Math.Max(10,amplitude*5);
+   double wavelength=WaveLength;
    var wave=new M.StreamGeometry();
    using(var geometry=wave.Open()){
     geometry.BeginFigure(new W.Point(x,firstCenter),false,false);
@@ -195,11 +199,12 @@ partial class Strip {
    return;
   }
   var pen=new M.Pen(ink,thickness){DashCap=M.PenLineCap.Flat};
-  if(style=="短虚线")pen.DashStyle=new M.DashStyle(new double[]{2,2},0);
-  else if(style=="长虚线")pen.DashStyle=new M.DashStyle(new double[]{7,2},0);
-  else if(style=="大间隔虚线")pen.DashStyle=new M.DashStyle(new double[]{12,6},0);
-  else if(style=="点-短线")pen.DashStyle=new M.DashStyle(new double[]{1,2,4,2},0);
-  else if(style=="点-点-短线")pen.DashStyle=new M.DashStyle(new double[]{1,2,1,2,4,2},0);
+  double unit=Math.Max(0.01,thickness),gap=UnderlineGap/unit;
+  if(style=="短虚线")pen.DashStyle=new M.DashStyle(new double[]{2/unit,gap},0);
+  else if(style=="长虚线")pen.DashStyle=new M.DashStyle(new double[]{7/unit,gap},0);
+  else if(style=="大间隔虚线")pen.DashStyle=new M.DashStyle(new double[]{12/unit,Math.Max(6,UnderlineGap*3)/unit},0);
+  else if(style=="点-短线")pen.DashStyle=new M.DashStyle(new double[]{1/unit,gap,4/unit,gap},0);
+  else if(style=="点-点-短线")pen.DashStyle=new M.DashStyle(new double[]{1/unit,gap,1/unit,gap,4/unit,gap},0);
   d.DrawLine(pen,new W.Point(x,firstCenter),new W.Point(end,firstCenter));
  }
  // 字体行框含空白，末行只差一像素时检查裁剪线下实际存在的字形墨迹。
@@ -429,6 +434,10 @@ partial class Strip {
  double radius=Math.Max(0,Math.Min(opt.圆角半径,Math.Min(panelW,panelH)/2.0));
  if(!hidden)d.DrawGeometry(bg,null,new M.RectangleGeometry(new W.Rect(m,m,panelW,panelH),radius,radius));
  if(!hidden){
+ if(opt.阅读边框){
+  double borderAlpha=Math.Max(0,Math.Min(100,opt.阅读边框跟随文字透明度?opt.文字不透明度:opt.阅读边框不透明度));
+  if(borderAlpha>0)DrawFrame(d,m,panelW,panelH,radius,Math.Max(0,opt.阅读边框高度),opt.阅读边框颜色,borderAlpha);
+ }
  DrawChrome(d,textW,m+padTop,m+panelH-padBottom+underlineFooterGap,m+padLeft+Gutter+1);
  var textClip=new W.Rect(m+padLeft,bodyTop,textW,bodyH);
  // Base glyphs stay inside textClip. Decorative layers may use the adjacent
@@ -486,9 +495,9 @@ partial class Strip {
  }
  }
  var result=new RenderTargetBitmap(w,h,96,96,M.PixelFormats.Pbgra32);result.Render(visual);return result;}
- static void DrawFrame(M.DrawingContext d,int inset,int w,int h,double radius,int thickness,Color color){
+ static void DrawFrame(M.DrawingContext d,int inset,int w,int h,double radius,double thickness,Color color,double opacity=100){
  double size=Math.Min(thickness,Math.Min(w,h)/2.0),r=Math.Max(0,radius-size/2);
- d.DrawRoundedRectangle(null,new M.Pen(Ink(color,100),size),new W.Rect(inset+size/2,inset+size/2,w-size,h-size),r,r);
+ d.DrawRoundedRectangle(null,new M.Pen(Ink(color,opacity),size),new W.Rect(inset+size/2,inset+size/2,w-size,h-size),r,r);
  }
  static void DrawRunningFrame(M.DrawingContext d,int inset,int w,int h,double radius,int thickness,int segmentLength,Color first,Color second,double phase){
  double size=Math.Max(1,Math.Min(thickness,Math.Min(w,h)/2.0)),r=Math.Max(0,radius-size/2);

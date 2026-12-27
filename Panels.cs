@@ -39,7 +39,8 @@ sealed class ReaderPanel : Window, Forms.IWin32Window
         using(var g=owner.CreateGraphics())scale=g.DpiX/96.0;
         MaxHeight=area.Height/scale;
         MaxWidth=area.Width/scale;
-        var shell=new DockPanel { Width=Math.Min(width,MaxWidth-64) };
+        var shell=new DockPanel();
+        shell.Width=Math.Min(width,MaxWidth-64);
         var head=Header; head.Margin=new Thickness(2,0,0,8);head.Background=Brushes.Transparent;
         var close=Ui.IconButton(Icons.Close,"关闭",delegate{Close();});
         DockPanel.SetDock(close,Dock.Right);head.Children.Add(close);
@@ -49,11 +50,13 @@ sealed class ReaderPanel : Window, Forms.IWin32Window
         head.Children.Add(name);
         head.Cursor=Cursors.SizeAll;
         head.MouseLeftButtonDown+=delegate{if(Mouse.LeftButton==MouseButtonState.Pressed)DragMove();};
-        DockPanel.SetDock(head,Dock.Top);shell.Children.Add(head);
+        DockPanel.SetDock(head,Dock.Top);
+        if(!bare)shell.Children.Add(head);
         DockPanel.SetDock(actions,Dock.Right);footer.Children.Add(actions);
-        DockPanel.SetDock(footer,Dock.Bottom);shell.Children.Add(footer);
+        DockPanel.SetDock(footer,Dock.Bottom);
+        if(!bare)shell.Children.Add(footer);
         shell.Children.Add(Body);
-        Content=Ui.PopupShell(shell,new Thickness(12,9,12,12),shadow,bare);
+        Content=bare?(UIElement)shell:Ui.PopupShell(shell,new Thickness(12,9,12,12),shadow,false);
         Loaded+=delegate{Ui.UseSlimScrollBar(Scroll);};
         SourceInitialized+=delegate
         {
@@ -353,7 +356,7 @@ partial class Strip
     }
     void About()
     {
-        var d=new ReaderPanel(this,"墨行 · 本地阅读器  V1.0.0",345);
+        var d=new ReaderPanel(this,"墨行 · 本地阅读器  V1.0.1",345);
         var content=new StackPanel();
         System.Windows.Automation.AutomationProperties.SetName(content,"AboutContent");
         content.Children.Add(ReaderPanel.Note("by: GongJunMing\n有问题请带上日志发送至1147768463@qq.com\n\n开发这款软件的初心是市面上的软件都没有很细致的设置，如果你有想法，我来替你实现。\n生活已经很累了，希望大家可以偷点懒，毕竟摸鱼赚到的时间，才是真正属于自己的时间。\n最后祝大家摸鱼愉快！"));

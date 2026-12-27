@@ -132,6 +132,8 @@ partial class Strip
             { "段矩", new[] { -20, 100 } },
             { "下划线高度", new[] { 1, 10 } },
             { "下划线距离", new[] { 0, 20 } },
+            { "下划线不透明度", new[] { 0, 100 } },
+            { "下划线间隔", new[] { 0, 20 } },
             { "首行缩进", new[] { 0, 5 } },
             { "显示行数", new[] { 2, 50 } },
             { "边线高度", new[] { 1, 12 } },
@@ -152,7 +154,9 @@ partial class Strip
             { "朗读音调", new[] { -50, 50 } },
             { "朗读停顿", new[] { 0, 5000 } },
             { "进度条高度", new[] { 1, 30 } },
-            { "进度条不透明度", new[] { 0, 100 } }
+            { "进度条不透明度", new[] { 0, 100 } },
+            { "阅读边框高度", new[] { 1, 12 } },
+            { "阅读边框不透明度", new[] { 0, 100 } }
         };
         sealed class BuiltInPalette
         {
@@ -341,7 +345,7 @@ partial class Strip
             host.Children.Clear();pages.Clear();Fields.Clear();rows.Clear();shortcutHints.Clear();shortcutCaps.Clear();
             Fields["CustomTemplate1"]=new Border{Visibility=Visibility.Collapsed};Fields["CustomTemplate2"]=new Border{Visibility=Visibility.Collapsed};Fields["CustomTemplate3"]=new Border{Visibility=Visibility.Collapsed};Fields["CustomTemplate4"]=new Border{Visibility=Visibility.Collapsed};
             Fields["CustomTemplateName1"]=new Border{Visibility=Visibility.Collapsed};Fields["CustomTemplateName2"]=new Border{Visibility=Visibility.Collapsed};Fields["CustomTemplateName3"]=new Border{Visibility=Visibility.Collapsed};Fields["CustomTemplateName4"]=new Border{Visibility=Visibility.Collapsed};
-            foreach(string legacy in new[]{"上","下","左","右","自动播放","有声阅读","下一页","关键词","自动下一页","多行模式","快捷命令","快捷键版本","跟随系统主题","主按钮色","变色频率","边线版本","页眉内容","页脚内容","页眉位置","页脚位置","页眉页脚版本","页眉左样式","页眉中样式","页眉右样式","页脚左样式","页脚中样式","页脚右样式","网页代理","字体文件","字体点数","阅读高度"})Fields[legacy]=new Border{Visibility=Visibility.Collapsed};
+            foreach(string legacy in new[]{"上","下","左","右","自动播放","有声阅读","下一页","关键词","自动下一页","多行模式","快捷命令","快捷键版本","跟随系统主题","主按钮色","变色频率","边线版本","页眉内容","页脚内容","页眉位置","页脚位置","页眉页脚版本","页眉左样式","页眉中样式","页眉右样式","页脚左样式","页脚中样式","页脚右样式","网页代理","字体文件","字体点数","阅读高度","托盘菜单版本"})Fields[legacy]=new Border{Visibility=Visibility.Collapsed};
             minimums.Clear();maximums.Clear();
             Theme.Selected=Draft.\u81ea\u5b9a\u4e49\u754c\u9762\u989c\u8272?-1:(Draft.\u8ddf\u968f\u7cfb\u7edf\u4e3b\u9898?0:(Draft.\u65e5\u95f4\u6a21\u5f0f?1:2));
             Fields["日间模式"]=Theme;
@@ -358,12 +362,14 @@ partial class Strip
                 Switch("自动换行","自动换行"));
             Group(look,"文字效果",
                 DropdownChoice("下划线样式","下划线样式",Preferences.下划线选项,Math.Max(0,Array.IndexOf(Preferences.下划线选项,Draft.下划线样式)),i=>Draft.下划线样式=Preferences.下划线选项[i]),
-                Slider("下划线高度","下划线高度","px"),Palette("下划线颜色","下划线颜色","#000000 #FFFFFF #EF4444 #F97316 #EAB308 #22C55E #3B82F6 #8B5CF6"),Slider("下划线距离","距文字","px"),
+                Slider("下划线高度","下划线高度","px"),Slider("下划线间隔","字符间隔","px"),
+                Palette("下划线颜色","下划线颜色","#000000 #FFFFFF #EF4444 #F97316 #EAB308 #22C55E #3B82F6 #8B5CF6"),
+                Slider("下划线不透明度","下划线不透明度","%","下划线跟随文字透明度","跟随文字透明度"),Slider("下划线距离","距文字","px"),
                 Switch("FontOutline","字体描边"),Slider("FontOutlineWidth","描边宽度","px"),Slider("FontOutlineOpacity","描边不透明度","%"),
                 Palette("FontOutlineColor","描边颜色","#000000 #FFFFFF #374151 #EF4444 #3B82F6 #10B981"),
                 Switch("FontShadow","字体阴影"),ShadowOffsetRow(),Slider("FontShadowOpacity","阴影不透明度","%"),
                 Palette("FontShadowColor","阴影颜色","#000000 #FFFFFF #374151 #EF4444 #3B82F6 #10B981"));
-            look.Children.Add(ReaderPanel.Note("下划线高度为线条粗细，距离表示从文字基线向下移动的像素数；颜色与文字不透明度共同决定下划线显示效果。"));
+            look.Children.Add(ReaderPanel.Note("下划线高度只改变线条粗细；字符间隔控制虚线段之间的空隙并保持不受高度影响。距离表示从文字基线向下移动的像素数，勾选“跟随文字透明度”时忽略独立不透明度。"));
             var pads=new UniformGrid{Rows=1};
             foreach(string side in new[]{"上","下","左","右"})
             {
@@ -374,7 +380,11 @@ partial class Strip
             Group(look,"内容边距（像素）",pads);
             look.Children.Add(ReaderPanel.Note("基础文字仍限制在原阅读区域内，阴影、描边、下划线等文字效果可以延伸显示到内容边距留出的空间。"));
             Group(look,"阅读区域",Slider("宽度","正文宽度",""),
-                Slider("显示行数","显示行数","行"),Slider("四周留白","四周透明留白","px"));
+                Slider("显示行数","正文高度","行"),Slider("四周留白","四周透明留白","px"),
+                Switch("阅读边框","边框线"),Slider("阅读边框高度","边框高度","px"),
+                Palette("阅读边框颜色","边框颜色","#5B9BFF #FFFFFF #000000 #EF4444 #F97316 #22C55E #8B5CF6"),
+                Slider("阅读边框不透明度","不透明度","%","阅读边框跟随文字透明度","跟随文字透明度"));
+            look.Children.Add(ReaderPanel.Note("阅读区域边框沿圆角正文面板边缘绘制；勾选“跟随文字透明度”时忽略边框独立不透明度。"));
             Group(look,"底部进度条",Switch("显示进度条","显示进度条"),Slider("进度条高度","进度条高度","px"),
                 Palette("进度条颜色","进度条颜色","#5B9BFF #FFFFFF #000000 #FF4D4F #22C55E #F59E0B #A855F7"),Slider("进度条不透明度","不透明度","%"));
             look.Children.Add(ReaderPanel.Note("底部进度条默认关闭；开启后可单独调整高度、颜色和不透明度，并随正文阅读位置更新。"));
@@ -427,8 +437,11 @@ partial class Strip
             control.Children.Add(ReaderPanel.Note("两项计时独立运行，填 0 可停用对应功能。自动关闭会保存进度并退出。"));
             control.Children.Add(ReaderPanel.Note("阅读区命令执行后会立即保存当前设置。“关于”位于“高级”，“退出”在右上角。"));
             var advanced=Page();
-            Group(advanced,"托盘",Switch("显示托盘图标","显示托盘图标"),TextField("窗口标题","托盘标题"),TextField("图标路径"));
-            advanced.Children.Add(ReaderPanel.Note("“显示托盘图标”关闭后仅隐藏托盘图标，程序继续运行；托盘图标支持 .ico、.png、.jpg、.jpeg、.exe、.dll，留空使用默认图标。"));
+            var trayMenu=TrayMenuEditor();
+            Group(advanced,"托盘",
+                Switch("显示托盘图标","显示托盘图标"),TextField("窗口标题","托盘标题"),TextField("图标路径"),
+                ReaderPanel.Caption("右键托盘菜单项目"),trayMenu);
+            advanced.Children.Add(ReaderPanel.Note("“显示托盘图标”关闭后仅隐藏托盘图标，程序继续运行；托盘图标支持 .ico、.png、.jpg、.jpeg、.exe、.dll，留空使用默认图标。右键托盘菜单项目按阅读、阅读栏、全局分组，右侧复选框控制是否显示，自定义后立即生效并保存。"));
             Group(advanced,"隐私",Switch("防截屏","防截屏"));
             advanced.Children.Add(ReaderPanel.Note("防截屏使用 Windows 窗口捕获排除功能，阻止常见截图和录屏获取阅读窗口。"));
             string[] speechVoices=new[]{"跟随系统默认"}.Concat(Strip.InstalledSpeechVoices()).ToArray();
@@ -701,6 +714,57 @@ partial class Strip
             };
             return FieldRow(key,label,sw);
         }
+        UniformGrid TrayMenuEditor()
+        {
+            return TrayMenuGrid(
+                "托盘菜单打开文件","打开文件",
+                "托盘菜单我的书架","我的书架",
+                "托盘菜单章节目录","章节目录",
+                "托盘菜单添加书签","添加书签",
+                "托盘菜单书签管理","书签管理",
+                "托盘菜单跳转查找","跳转与查找",
+                "托盘菜单翻到下一页","翻到下一页",
+                "托盘菜单自动翻页","自动翻页",
+                "托盘菜单上一步","上一步",
+                "托盘菜单下一步","下一步",
+                "托盘菜单上一章","上一章",
+                "托盘菜单下一章","下一章",
+                "托盘菜单显示窗口","显示窗口",
+                "托盘菜单隐藏窗口","隐藏窗口",
+                "托盘菜单隐藏显示","隐藏/显示",
+                "托盘菜单窗口置顶","窗口置顶",
+                "托盘菜单窗口穿透","窗口穿透",
+                "托盘菜单窗口依附","窗口依附",
+                "托盘菜单有声朗读","有声朗读",
+                "托盘菜单打开设置","打开设置",
+                "托盘菜单边线提示","边线提示",
+                "托盘菜单退出","退出");
+        }
+        UniformGrid TrayMenuGrid(params string[] items)
+        {
+            var grid=new UniformGrid{Columns=2};
+            for(int i=0;i+1<items.Length;i+=2)
+            {
+                string key=items[i],label=items[i+1];
+                var toggle=new ToggleSwitch{
+                    IsOn=(bool)props[key].GetValue(Draft),HorizontalAlignment=HorizontalAlignment.Right,
+                    VerticalAlignment=VerticalAlignment.Center
+                };
+                Fields[key]=toggle;
+                System.Windows.Automation.AutomationProperties.SetName(toggle,label);
+                toggle.Toggled+=delegate{
+                    props[key].SetValue(Draft,toggle.IsOn);
+                    Preview();
+                };
+                var row=ReaderPanel.Row(label,toggle,92);
+                toggle.RenderTransform=new TranslateTransform(-30,0);
+                if(((i/2)&1)==1){
+                    row.RenderTransform=new TranslateTransform(30,0);
+                }
+                grid.Children.Add(row);
+            }
+            return grid;
+        }
         Grid TimeoutRow(bool hide)
         {
             string key=hide?"自动隐藏":"自动关闭",unit=hide?"隐藏单位":"关闭单位";
@@ -712,13 +776,23 @@ partial class Strip
             var pair=new DockPanel();pair.Children.Add(value);pair.Children.Add(choice);
             return FieldRow(key,key,pair);
         }
-        Grid Slider(string key,string label,string unit)
+        Grid Slider(string key,string label,string unit,string followKey=null,string followLabel=null)
         {
             if(key=="每次位移"||key=="自动滚动距离")return DecimalSlider(key,label,unit);
             var bounds=limits[key];
             var prop=props[key];bool decimalValue=prop.PropertyType==typeof(double);
             var bar=new MiniSlider{Minimum=bounds[0],Maximum=bounds[1],Value=Convert.ToDouble(prop.GetValue(Draft),CultureInfo.InvariantCulture),Step=decimalValue?0.01:1};
             var pair=new DockPanel();
+            if(followKey!=null){
+                var follow=new CheckBox{
+                    Content=followLabel,IsChecked=(bool)props[followKey].GetValue(Draft),
+                    Foreground=Ui.Fg,FontFamily=Ui.UiFont,FontSize=11.5,
+                    VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(9,0,0,0)
+                };
+                Fields[followKey]=follow;
+                follow.Click+=delegate{props[followKey].SetValue(Draft,follow.IsChecked==true);Refresh();Preview();};
+                DockPanel.SetDock(follow,System.Windows.Controls.Dock.Right);pair.Children.Add(follow);
+            }
             var suffix=Ui.Label(unit,Ui.FgDim,11.5);
             suffix.Width=36;suffix.TextAlignment=TextAlignment.Right;
             DockPanel.SetDock(suffix,System.Windows.Controls.Dock.Right);pair.Children.Add(suffix);

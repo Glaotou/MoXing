@@ -14,16 +14,33 @@ partial class Strip
 {
     void ShowTrayMenu()
     {
-        if(settingsView!=null){settingsView.Dialog.Activate();return;}
-        var actions=new List<KeyValuePair<string,Action>>
-        {
-            new KeyValuePair<string,Action>("显示窗口",RestoreReader),
-            new KeyValuePair<string,Action>("隐藏窗口",HideReader),
-            new KeyValuePair<string,Action>("打开设置",Settings),
-            new KeyValuePair<string,Action>("翻到下一页",MoveDown),
-            new KeyValuePair<string,Action>(timer.Enabled?"暂停自动翻页":"开始自动翻页",delegate{if(timer.Enabled)Stop();else Play();}),
-            new KeyValuePair<string,Action>("退出",Close)
+        var actions=new List<KeyValuePair<string,Action>>();
+        Action<string,string,Action> add=delegate(string label,string key,Action action){
+            if((bool)typeof(Preferences).GetProperty(key).GetValue(opt,null))actions.Add(new KeyValuePair<string,Action>(label,action));
         };
+        add("打开文件","托盘菜单打开文件",Choose);
+        add("我的书架","托盘菜单我的书架",delegate{Recent(false);});
+        add("章节目录","托盘菜单章节目录",Chapters);
+        if(book!=null)add("添加书签","托盘菜单添加书签",AddBookmark);
+        add("书签管理","托盘菜单书签管理",delegate{Manage(false);});
+        add("跳转与查找","托盘菜单跳转查找",OpenJumpFind);
+        add("翻到下一页","托盘菜单翻到下一页",MoveDown);
+        add("自动翻页","托盘菜单自动翻页",delegate{if(timer.Enabled)Stop();else Play();});
+        add("上一步","托盘菜单上一步",delegate{Turn(-1);});
+        add("下一步","托盘菜单下一步",delegate{Turn(1);});
+        add("上一章","托盘菜单上一章",PreviousChapter);
+        add("下一章","托盘菜单下一章",NextChapter);
+        add("显示窗口","托盘菜单显示窗口",RestoreReader);
+        add("隐藏窗口","托盘菜单隐藏窗口",HideReader);
+        add("隐藏/显示","托盘菜单隐藏显示",Toggle);
+        add(TopMost?"取消置顶":"窗口置顶","托盘菜单窗口置顶",delegate{TopMost=!TopMost;Save();});
+        add(pass?"关闭穿透":"窗口穿透","托盘菜单窗口穿透",Pass);
+        add(attachTarget==null?"窗口依附":"取消依附","托盘菜单窗口依附",delegate{if(attachTarget==null)PickAttachment();else DetachAttach();});
+        add(reading?"停止朗读":"有声朗读","托盘菜单有声朗读",delegate{if(reading)Stop();else Talk();});
+        add("打开设置","托盘菜单打开设置",Settings);
+        add("边线提示","托盘菜单边线提示",ShowBorderCue);
+        add("退出","托盘菜单退出",Close);
+        if(actions.Count==0)return;
         ShowReaderMenu(actions,true);
     }
     void ShowMainMenu()
@@ -48,7 +65,7 @@ partial class Strip
         double scale;
         using(var g=CreateGraphics())scale=g.DpiX/96.0;
         var work=System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Control.MousePosition).WorkingArea;
-        double panelWidth=Math.Min(widest+42,work.Width/scale-48);
+        double panelWidth=Math.Min(widest+10,work.Width/scale-48);
         var panel=new ReaderPanel(this,"",panelWidth,false,bare);
         panel.Tag=String.Join(",",actions.Select(x=>x.Key));
         bool closing=false;
@@ -64,11 +81,15 @@ partial class Strip
             Action invoke=entry.Value;
             var label=Ui.Label(entry.Key,Ui.Fg,12.5);
             var button=Ui.ButtonShell(label,null,delegate{closeMenu();invoke();});
-            button.Height=29;button.Margin=new Thickness(2);button.Padding=new Thickness(6,0,6,0);
+            label.HorizontalAlignment=HorizontalAlignment.Center;label.TextAlignment=TextAlignment.Center;
+            button.Height=29;button.Margin=new Thickness(0);button.Padding=new Thickness(0);
             tiles.Children.Add(button);
         }
         panel.Header.Visibility=Visibility.Collapsed;
-        panel.Body.Children.Add(ReaderPanel.Card(tiles));
+        var card=ReaderPanel.Card(tiles);
+        card.Padding=new Thickness(0);card.Width=panelWidth;
+        card.BorderBrush=Ui.Accent;card.BorderThickness=new Thickness(1);
+        panel.Body.Children.Add(card);
         if(bare){
             panel.PreviewMouseDown+=delegate(object sender,MouseButtonEventArgs e){
                 Point at=e.GetPosition(panel);

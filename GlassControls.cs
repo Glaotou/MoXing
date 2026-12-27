@@ -336,8 +336,9 @@ namespace ReaderStyle
 
             Border panel = new Border();
             panel.Background = bare ? Brushes.Transparent : PanelBg;
-            panel.BorderBrush = bare ? Brushes.Transparent : PanelBorder;
-            panel.BorderThickness = bare ? new Thickness(0) : new Thickness(1);
+            // 右键快捷菜单保持无外层底板，但在窗口边缘绘制当前高亮色描边。
+            panel.BorderBrush = bare ? Ui.Accent : PanelBorder;
+            panel.BorderThickness = new Thickness(1);
             panel.CornerRadius = bare ? new CornerRadius(0) : new CornerRadius(12);
             panel.Padding = bare ? new Thickness(0) : padding;
             panel.Child = content;

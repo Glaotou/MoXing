@@ -80,6 +80,9 @@ public class Preferences{
  [Category("排版")]public double 下划线高度{get;set;}
  [Category("排版")]public Color 下划线颜色{get;set;}
  [Category("排版")]public double 下划线距离{get;set;}
+ [Category("排版")]public double 下划线不透明度{get;set;}
+ [Category("排版")]public bool 下划线跟随文字透明度{get;set;}
+ [Category("排版")]public double 下划线间隔{get;set;}
  [Category("排版")]public bool 显示页眉{get;set;}
  [Category("排版")]public bool 显示页脚{get;set;}
  [Category("排版")]public string 页眉左{get;set;}
@@ -109,6 +112,11 @@ public class Preferences{
  [Category("样式")]public double 进度条高度{get;set;}
  [Category("样式")]public Color 进度条颜色{get;set;}
  [Category("样式")]public double 进度条不透明度{get;set;}
+ [Category("样式")]public bool 阅读边框{get;set;}
+ [Category("样式")]public double 阅读边框高度{get;set;}
+ [Category("样式")]public Color 阅读边框颜色{get;set;}
+ [Category("样式")]public double 阅读边框不透明度{get;set;}
+ [Category("样式")]public bool 阅读边框跟随文字透明度{get;set;}
  [Category("样式")]public double 上边距{get;set;}
  [Category("样式")]public double 下边距{get;set;}
  [Category("样式")]public double 左边距{get;set;}
@@ -170,14 +178,45 @@ public class Preferences{
  [Category("高级功能")]public string 图标路径{get;set;}
  [Category("高级功能")]public bool 防截屏{get;set;}
  [Category("高级功能")]public bool 显示托盘图标{get;set;}
+ [Category("高级功能")]public bool 托盘菜单打开文件{get;set;}
+ [Category("高级功能")]public bool 托盘菜单我的书架{get;set;}
+ [Category("高级功能")]public bool 托盘菜单章节目录{get;set;}
+ [Category("高级功能")]public bool 托盘菜单添加书签{get;set;}
+ [Category("高级功能")]public bool 托盘菜单书签管理{get;set;}
+ [Category("高级功能")]public bool 托盘菜单跳转查找{get;set;}
+ [Category("高级功能")]public bool 托盘菜单翻到下一页{get;set;}
+ [Category("高级功能")]public bool 托盘菜单自动翻页{get;set;}
+ [Category("高级功能")]public bool 托盘菜单上一步{get;set;}
+ [Category("高级功能")]public bool 托盘菜单下一步{get;set;}
+ [Category("高级功能")]public bool 托盘菜单上一章{get;set;}
+ [Category("高级功能")]public bool 托盘菜单下一章{get;set;}
+ [Category("高级功能")]public bool 托盘菜单显示窗口{get;set;}
+ [Category("高级功能")]public bool 托盘菜单隐藏窗口{get;set;}
+ [Category("高级功能")]public bool 托盘菜单隐藏显示{get;set;}
+ [Category("高级功能")]public bool 托盘菜单窗口置顶{get;set;}
+ [Category("高级功能")]public bool 托盘菜单窗口穿透{get;set;}
+ [Category("高级功能")]public bool 托盘菜单窗口依附{get;set;}
+ [Category("高级功能")]public bool 托盘菜单有声朗读{get;set;}
+ [Category("高级功能")]public bool 托盘菜单打开设置{get;set;}
+ [Category("高级功能")]public bool 托盘菜单边线提示{get;set;}
+ [Category("高级功能")]public bool 托盘菜单退出{get;set;}
+ [Browsable(false)]public int 托盘菜单版本{get;set;}
  [Category("高级功能"),Description("可选 HTTP 代理地址，含端口")]public string 网页代理{get;set;}
  public Preferences(){
  CustomTemplate1=CustomTemplate2=CustomTemplate3=CustomTemplate4="";CustomTemplateName1=CustomTemplateName2=CustomTemplateName3=CustomTemplateName4="";快捷命令="";快捷键版本=true;MouseRevealButton="Middle";跟随系统主题=true;日间模式=true;朗读语音="";朗读音量=100;朗读音调=0;朗读停顿=0;
+ ResetTrayMenuDefaults(this);
  FontOutlineWidth=1;FontOutlineOpacity=65;FontOutlineColor=Color.Black;FontShadowOffset=2;FontShadowOpacity=45;FontShadowColor=Color.Black;
  翻页方式=TurnMode.整页;每次翻行数=1;每次位移=1;自动翻页方式=TurnMode.擦除;自动每次翻行数=1;自动滚动距离=1;每行毫秒=3000;滚轮控制=WheelScope.当前窗口;滚轮间隔=0;擦除线颜色=Color.FromArgb(91,155,255);擦除线不透明度=100;隐藏单位=关闭单位=TimeUnit.分;
  启动边线=true;边线高度=7;边线长度=50;循环间隔=200;边线颜色一=Color.Red;边线颜色二=Color.Blue;边线时长=3000;变色频率=2;边线版本=4;
-  背景色=Color.FromArgb(244,248,253);文字色=Color.FromArgb(0,0,0);高亮色=Color.Red;字体=new Font("微软雅黑",16.2f);字体点数=16.2f;字重="常规";下划线样式="无";下划线高度=1;下划线颜色=Color.Black;下划线距离=2;宽度=525;行高=40;行间距=4;字矩=0;段矩=0;显示页眉=false;显示页脚=false;页眉左="章节";页眉中="";页眉右="";页脚左="";页脚中="";页脚右="页码";页眉左样式="";页眉中样式="";页眉右样式="";页脚左样式="";页脚中样式="";页脚右样式="";页眉内容="章节";页脚内容="页码";页眉位置="左";页脚位置="右";页眉页脚版本=2;字体文件="";阅读高度=0;首行缩进=0;不透明度=100;文字不透明度=100;圆角半径=7;显示进度条=false;进度条高度=4;进度条颜色=Color.FromArgb(91,155,255);进度条不透明度=100;防截屏=false;显示托盘图标=true;上边距=0;下边距=0;左边距=0;右边距=0;显示行数=6;自动换行=true;自动下一页=true;鼠标移入按键="None";四周留白=16;上一步=Keys.A;下一步=Keys.D;上一章=Keys.Alt|Keys.A;下一章=Keys.Alt|Keys.D;上=Keys.W;下=Keys.S;左=Keys.A;右=Keys.D;老板键="Alt+S";自动播放="";有声阅读="";下一页="";关键词="";每行毫秒=3000;窗口标题="墨行单行阅读器";网页代理="";图标路径="";AppPalettes.Apply(this,AppPalettes.Default(日间模式));}
+  背景色=Color.FromArgb(244,248,253);文字色=Color.FromArgb(0,0,0);高亮色=Color.Red;字体=new Font("微软雅黑",16.2f);字体点数=16.2f;字重="常规";下划线样式="无";下划线高度=1;下划线颜色=Color.Black;下划线距离=2;下划线不透明度=100;下划线跟随文字透明度=true;下划线间隔=2;宽度=525;行高=40;行间距=4;字矩=0;段矩=0;显示页眉=false;显示页脚=false;页眉左="章节";页眉中="";页眉右="";页脚左="";页脚中="";页脚右="页码";页眉左样式="";页眉中样式="";页眉右样式="";页脚左样式="";页脚中样式="";页脚右样式="";页眉内容="章节";页脚内容="页码";页眉位置="左";页脚位置="右";页眉页脚版本=2;字体文件="";阅读高度=0;首行缩进=0;不透明度=100;文字不透明度=100;圆角半径=7;显示进度条=false;进度条高度=4;进度条颜色=Color.FromArgb(91,155,255);进度条不透明度=100;阅读边框=false;阅读边框高度=1;阅读边框颜色=Color.FromArgb(91,155,255);阅读边框不透明度=100;阅读边框跟随文字透明度=false;防截屏=false;显示托盘图标=true;上边距=0;下边距=0;左边距=0;右边距=0;显示行数=6;自动换行=true;自动下一页=true;鼠标移入按键="None";四周留白=16;上一步=Keys.A;下一步=Keys.D;上一章=Keys.Alt|Keys.A;下一章=Keys.Alt|Keys.D;上=Keys.W;下=Keys.S;左=Keys.A;右=Keys.D;老板键="Alt+S";自动播放="";有声阅读="";下一页="";关键词="";每行毫秒=3000;窗口标题="墨行单行阅读器";网页代理="";图标路径="";AppPalettes.Apply(this,AppPalettes.Default(日间模式));}
  public Preferences Copy(){return (Preferences)MemberwiseClone();}
+ public static void ResetTrayMenuDefaults(Preferences p){
+  p.托盘菜单打开文件=p.托盘菜单我的书架=p.托盘菜单章节目录=p.托盘菜单添加书签=p.托盘菜单书签管理=p.托盘菜单跳转查找=false;
+  p.托盘菜单翻到下一页=p.托盘菜单自动翻页=p.托盘菜单上一步=p.托盘菜单下一步=p.托盘菜单上一章=p.托盘菜单下一章=false;
+  p.托盘菜单显示窗口=p.托盘菜单隐藏窗口=false;
+  p.托盘菜单隐藏显示=p.托盘菜单窗口置顶=p.托盘菜单窗口穿透=p.托盘菜单窗口依附=true;
+  p.托盘菜单有声朗读=false;p.托盘菜单打开设置=p.托盘菜单边线提示=p.托盘菜单退出=true;p.托盘菜单版本=2;
+ }
 }
 partial class Strip{
  Preferences opt=new Preferences();
@@ -257,6 +296,7 @@ partial class Strip{
    opt.页眉页脚版本=2;
   }
   if(db.Attribute("option快捷键版本")==null){opt.自动播放="";opt.有声阅读="";opt.下一页="";opt.关键词="";opt.快捷命令="";opt.快捷键版本=true;}
+  if(((int?)db.Attribute("option托盘菜单版本")??0)<2)Preferences.ResetTrayMenuDefaults(opt);
  if(db.Attribute("option自动隐藏")==null)opt.自动隐藏=N("option超时分钟",0);
  ResolveThemePreference(opt);
  NormalizeNewOptions(opt);
