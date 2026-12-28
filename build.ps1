@@ -44,19 +44,4 @@ $resourceArg = "/resource:$payload,MoXing.Payload.zip"
 & $csc /nologo /target:winexe /optimize+ /platform:x64 /win32icon:TB.ico /r:System.Windows.Forms.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll $resourceArg /out:墨行.exe SingleExe.cs AssemblyInfo.cs
 if ($LASTEXITCODE) { throw '单文件启动器编译失败' }
 
-$portable = Join-Path $PSScriptRoot '墨行便携版'
-New-Item -ItemType Directory -Path $portable -Force | Out-Null
-foreach ($legacy in @('HtmlAgilityPack.dll','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll')) {
-    $old = Join-Path $portable $legacy
-    if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force }
-}
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot '墨行.exe') -Destination (Join-Path $portable '墨行.exe') -Force
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot '使用说明.txt') -Destination (Join-Path $portable '使用说明.txt') -Force
-Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'licenses') -File | ForEach-Object {
-    Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $portable $_.Name) -Force
-}
-$zipPath = Join-Path $PSScriptRoot '墨行便携版.zip'
-if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
-[IO.Compression.ZipFile]::CreateFromDirectory($portable, $zipPath, [IO.Compression.CompressionLevel]::Optimal, $true)
-
 Write-Host ('已生成单文件程序: ' + (Join-Path $PSScriptRoot '墨行.exe'))

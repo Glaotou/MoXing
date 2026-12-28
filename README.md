@@ -39,9 +39,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 构建使用 Windows 自带的 `csc.exe`，无需安装 Visual Studio。构建完成后会生成：
 
 - `墨行.exe`
-- `墨行便携版/`
-- `墨行便携版.zip`
 - `build/` 中间产物
+
+发布时仅分发单文件 `墨行.exe`，不再生成便携版目录或 ZIP。
 
 也可以双击 `编译墨行.cmd`；编译成功后会自动启动刚生成的程序。
 
