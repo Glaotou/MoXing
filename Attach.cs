@@ -285,7 +285,7 @@ partial class Strip
         if (attachTarget == null || attachTarget.Handle == IntPtr.Zero) return;
         AttachRect bounds;
         if (!AttachWindowAvailable(attachTarget.Handle, out bounds)) return;
-        Point next = new Point(Left + margin + padLeft - bounds.Left, Top + margin + padTop - bounds.Top);
+        Point next = new Point(Left + marginLeft + padLeft - bounds.Left, Top + marginTop + padTop - bounds.Top);
         if (next == attachOffset) return;
         attachOffset = next;
         StoreAttach();
@@ -295,7 +295,7 @@ partial class Strip
     Point DefaultAttachOffset(AttachRect bounds)
     {
         int height = bounds.Bottom - bounds.Top;
-        int contentHeight = Math.Max(1, Height - margin * 2 - padTop - padBottom);
+        int contentHeight = Math.Max(1, Height - marginTop - marginBottom - padTop - padBottom);
         return new Point(16, Math.Max(12, height - contentHeight - 36));
     }
 
@@ -306,8 +306,8 @@ partial class Strip
         {
             AttachRect current;
             if (GetWindowRect(Handle, out current)
-                && frame.Contains(new Rectangle(current.Left + margin + padLeft, current.Top + margin + padTop, ContentWidth, Math.Max(1, Height - margin * 2 - padTop - padBottom))))
-                attachOffset = new Point(current.Left + margin + padLeft - bounds.Left, current.Top + margin + padTop - bounds.Top);
+                && frame.Contains(new Rectangle(current.Left + marginLeft + padLeft, current.Top + marginTop + padTop, ContentWidth, Math.Max(1, Height - marginTop - marginBottom - padTop - padBottom))))
+                attachOffset = new Point(current.Left + marginLeft + padLeft - bounds.Left, current.Top + marginTop + padTop - bounds.Top);
             else
                 attachOffset = DefaultAttachOffset(bounds);
             attachFirstPlacement = false;
@@ -315,14 +315,14 @@ partial class Strip
             Save();
         }
 
-        Point point = new Point(bounds.Left + attachOffset.X - margin - padLeft, bounds.Top + attachOffset.Y - margin - padTop);
-        Rectangle wanted = new Rectangle(bounds.Left + attachOffset.X, bounds.Top + attachOffset.Y, ContentWidth, Math.Max(1, Height - margin * 2 - padTop - padBottom));
+        Point point = new Point(bounds.Left + attachOffset.X - marginLeft - padLeft, bounds.Top + attachOffset.Y - marginTop - padTop);
+        Rectangle wanted = new Rectangle(bounds.Left + attachOffset.X, bounds.Top + attachOffset.Y, ContentWidth, Math.Max(1, Height - marginTop - marginBottom - padTop - padBottom));
         if (!Screen.AllScreens.Any(screen => screen.WorkingArea.IntersectsWith(wanted)))
         {
             Rectangle area = Screen.FromHandle(hwnd).WorkingArea;
             int contentX = Math.Max(area.Left, Math.Min(wanted.Left, area.Right - wanted.Width));
             int contentY = Math.Max(area.Top, Math.Min(wanted.Top, area.Bottom - wanted.Height));
-            point = new Point(contentX - margin - padLeft, contentY - margin - padTop);
+            point = new Point(contentX - marginLeft - padLeft, contentY - marginTop - padTop);
         }
         if (Location != point) Location = point;
     }

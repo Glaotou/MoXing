@@ -172,6 +172,24 @@ namespace ReaderStyle
         }
 
         // ---------- 按钮 ----------
+        static readonly DependencyProperty ButtonBackgroundProperty=DependencyProperty.RegisterAttached("ButtonBackground",typeof(Brush),typeof(Ui),new PropertyMetadata(Brushes.Transparent));
+        static Brush ButtonBackground(Border b){return IsOn(b)?AccentSoft:(Brush)b.GetValue(ButtonBackgroundProperty);}
+        static Brush ButtonHoverBackground(Border b){
+            SolidColorBrush under=ButtonBackground(b) as SolidColorBrush;
+            if(under==null||under.Color.A==0)return Hover;
+            Color over=Hover.Color,back=under.Color;
+            double overAlpha=over.A/255.0,backAlpha=back.A/255.0*(1-overAlpha),alpha=overAlpha+backAlpha;
+            if(alpha<=0)return Hover;
+            // Replace the button background with an opaque composite rather than placing
+            // the translucent hover brush directly on top of the card. This keeps the
+            // saved palette colour visible both while hovered and after the pointer leaves.
+            return Solid(Color.FromArgb(
+                (byte)Math.Round(alpha*255),
+                (byte)Math.Round((over.R*overAlpha+back.R*backAlpha)/alpha),
+                (byte)Math.Round((over.G*overAlpha+back.G*backAlpha)/alpha),
+                (byte)Math.Round((over.B*overAlpha+back.B*backAlpha)/alpha)));
+        }
+        public static void SetButtonBackground(Border b,Brush background){b.SetValue(ButtonBackgroundProperty,background);b.Background=b.IsMouseOver?ButtonHoverBackground(b):ButtonBackground(b);}
 
         public static Border ButtonShell(UIElement child, string tip, Action onClick, Action onLongPress=null)
         {
@@ -196,8 +214,8 @@ namespace ReaderStyle
                     onLongPress();
                 };
             }
-            b.GotKeyboardFocus += delegate { b.Background = Hover; };
-            b.LostKeyboardFocus += delegate { b.Background = IsOn(b) ? AccentSoft : Brushes.Transparent; };
+            b.GotKeyboardFocus += delegate { b.Background = ButtonHoverBackground(b); };
+            b.LostKeyboardFocus += delegate { b.Background = b.IsMouseOver ? ButtonHoverBackground(b) : ButtonBackground(b); };
             b.KeyDown += delegate(object s, KeyEventArgs e)
             {
                 if (e.Key != Key.Space && e.Key != Key.Enter) return;
@@ -206,11 +224,11 @@ namespace ReaderStyle
             };
             b.Child = child;
             if (!string.IsNullOrEmpty(tip)) Tip(b, tip);
-            b.MouseEnter += delegate { b.Background = Hover; };
+            b.MouseEnter += delegate { b.Background = ButtonHoverBackground(b); };
             b.MouseLeave += delegate
             {
                 if (holding && hold != null) { hold.Stop(); holding = false; longPressed = false; }
-                b.Background = IsOn(b) ? AccentSoft : Brushes.Transparent;
+                b.Background = ButtonBackground(b);
             };
             b.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
@@ -221,7 +239,7 @@ namespace ReaderStyle
             {
                 e.Handled = true;
                 if (hold != null) { hold.Stop(); holding = false; }
-                b.Background = b.IsMouseOver ? Hover : (IsOn(b) ? AccentSoft : Brushes.Transparent);
+                b.Background = b.IsMouseOver ? ButtonHoverBackground(b) : ButtonBackground(b);
                 if (longPressed) { longPressed = false; return; }
                 if (onClick != null) onClick();
             };
@@ -252,7 +270,7 @@ namespace ReaderStyle
         {
             if (b == null) return;
             b.Tag = on;
-            b.Background = b.IsMouseOver ? Hover : (on ? AccentSoft : Brushes.Transparent);
+            b.Background = b.IsMouseOver ? ButtonHoverBackground(b) : ButtonBackground(b);
         }
 
         public static Border Separator()
@@ -368,6 +386,21 @@ namespace ReaderStyle
             t.FontFamily = UiFont;
             t.FontSize = 12;
             t.HasDropShadow = false;
+            // MousePoint is the cursor itself. Once the tip has been measured,
+            // center it over the cursor with a 20 px gap above the pointer.
+            t.Placement = PlacementMode.MousePoint;
+            t.HorizontalOffset = 0;
+            t.VerticalOffset = 0;
+            Action place=delegate{
+                if(t.ActualWidth<=0||t.ActualHeight<=0)return;
+                t.HorizontalOffset=-Math.Round(t.ActualWidth/2);
+                t.VerticalOffset=-Math.Round(t.ActualHeight)-20;
+            };
+            t.Opened+=delegate{
+                place();
+                t.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,place);
+            };
+            t.SizeChanged+=delegate{if(t.IsOpen)place();};
             if (!tipTemplateTried)
             {
                 tipTemplateTried = true;
@@ -382,6 +415,7 @@ namespace ReaderStyle
             }
             if (tipTemplate != null) t.Template = tipTemplate;
             el.ToolTip = t;
+            ToolTipService.SetShowOnDisabled(el,true);
             ToolTipService.SetInitialShowDelay(el, 500);
             ToolTipService.SetShowDuration(el, 8000);
         }
@@ -728,7 +762,11 @@ namespace ReaderStyle
             {
                 if (on == value) return;
                 on = value;
-                Slide();
+                if(IsLoaded)Slide();
+                else{
+                    BeginAnimation(KnobProperty,null);
+                    SetValue(KnobProperty,on?1.0:0.0);
+                }
             }
         }
 

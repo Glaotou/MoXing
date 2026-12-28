@@ -98,6 +98,20 @@ partial class Strip
         if (!Enum.IsDefined(typeof(TimeUnit), p.关闭单位)) p.关闭单位 = TimeUnit.分;
         if (!Enum.IsDefined(typeof(WheelScope), p.滚轮控制)) p.滚轮控制 = WheelScope.当前窗口;
         p.滚轮间隔 = Math.Max(0,p.滚轮间隔);
+        p.透明度滚轮步长=Math.Max(0.01,Math.Min(Int32.MaxValue,p.透明度滚轮步长));
+        p.折叠面板状态=(p.折叠面板状态??"").Trim();
+        p.四周留白=ClampDouble(p.四周留白,0,100);
+        p.上留白=ClampDouble(p.上留白,0,100);p.下留白=ClampDouble(p.下留白,0,100);
+        p.左留白=ClampDouble(p.左留白,0,100);p.右留白=ClampDouble(p.右留白,0,100);
+        if(p.留白同步调整)p.上留白=p.下留白=p.左留白=p.右留白=p.四周留白;
+        else p.四周留白=p.上留白;
+        p.FontOutlineWidth=Math.Max(0.01,p.FontOutlineWidth);
+        p.显示行数=Math.Max(1,p.显示行数);
+        if(p.不留空行)p.自动换行=false;
+        if(Array.IndexOf(new[]{"上","下","左","右"},p.进度条位置)<0)p.进度条位置="下";
+        bool vertical=p.进度条位置=="左"||p.进度条位置=="右";
+        bool reverse=p.进度条方向=="从右到左"||p.进度条方向=="从下到上";
+        p.进度条方向=vertical?(reverse?"从下到上":"从上到下"):(reverse?"从右到左":"从左到右");
         p.自动隐藏 = Math.Max(0, p.自动隐藏);
         p.自动关闭 = Math.Max(0, p.自动关闭);
         p.每次翻行数 = Math.Max(1,p.每次翻行数);
@@ -132,6 +146,10 @@ partial class Strip
     {
         return String.IsNullOrEmpty(value)||Array.IndexOf(Preferences.页眉页脚选项,value)>=0?value:"";
     }
+    static double ClampDouble(double value,double low,double high)
+    {
+        return Math.Max(low,Math.Min(high,value));
+    }
 
     static long Milliseconds(int value, TimeUnit unit)
     {
@@ -163,9 +181,9 @@ partial class Strip
         {
             if (!Visible || !mouseAwayHidden || userAwayHidden || pass || editing) return;
             Point pt = PointToClient(Control.MousePosition);
-            // Sample modifiers only on actual movement inside the old window bounds.
+            // Poll global key state even while the taskbar owns keyboard focus.
             bool moved=TrackMouseMovement(pt);
-            if (ClientRectangle.Contains(pt) && (moved || opt.鼠标移入按键=="MouseButton")) RevealMouse();
+            if (ClientRectangle.Contains(pt) && (moved || opt.鼠标移入按键!="None")) RevealMouse();
         };
         chrome.Tick += delegate { bool header=HasHeaderContent&&(opt.页眉左=="时间"||opt.页眉中=="时间"||opt.页眉右=="时间"),footer=HasFooterContent&&(opt.页脚左=="时间"||opt.页脚中=="时间"||opt.页脚右=="时间");if(header||footer)Repaint(); };
         chrome.Start();
@@ -251,7 +269,7 @@ partial class Strip
         Repaint();
     }
 
-    bool ContentHidden { get { return userAwayHidden || (mouseAwayHidden && !previewOuter && !previewPanel); } }
+    bool ContentHidden { get { return !editing && (userAwayHidden || (mouseAwayHidden && !previewOuter && !previewPanel)); } }
     void HideOnLeave()
     {
         if (!opt.鼠标移出隐藏正文 || userAwayHidden || mouseAwayHidden) return;
@@ -262,7 +280,7 @@ partial class Strip
     const int Transparent = 0x20;
     void SyncPointer()
     {
-        bool through = pass || userAwayHidden || mouseAwayHidden;
+        bool through = pass || (!editing && (userAwayHidden || mouseAwayHidden));
         int style = GetWindowLong(Handle, -20);
         if (((style & Transparent) != 0) != through)
             SetWindowLong(Handle, -20, through ? style | Transparent : style & ~Transparent);
@@ -309,7 +327,7 @@ partial class Strip
     }
     bool AdjustBackgroundOpacity(int delta){
         if(opt==null||IsDisposed||Disposing||editing||delta==0)return false;
-        double next=Math.Max(0,Math.Min(100,opt.不透明度+(delta>0?5:-5)));
+        double next=Math.Max(0,Math.Min(100,opt.不透明度+Math.Sign(delta)*opt.透明度滚轮步长));
         if(Math.Abs(next-opt.不透明度)<0.0001)return true;
         opt.不透明度=next;
         ApplyPreferences(true);
@@ -357,8 +375,8 @@ partial class Strip
     bool initialMulti;
     Edges ResizeEdges(Point at)
     {
-        int x = at.X - margin, y = at.Y - margin;
-        int w = Width - margin * 2, h = Height - margin * 2;
+        int x = at.X - marginLeft, y = at.Y - marginTop;
+        int w = Width - marginLeft - marginRight, h = Height - marginTop - marginBottom;
         int band = Math.Min(6, Math.Max(2, h / 4));
         if (x < -band || x > w + band || y < -band || y > h + band) return Edges.None;
         Edges side = x <= band ? Edges.Left : x >= w - band ? Edges.Right : Edges.None;
@@ -428,7 +446,7 @@ partial class Strip
         int targetWidth = Width;
         if ((edges & (Edges.Left | Edges.Right)) != 0)
         {
-            int extras = margin * 2 + padLeft + padRight;
+            int extras = marginLeft + marginRight + padLeft + padRight;
             int width = initialBounds.Width - extras + (left ? -dx : dx);
             int min = MinimumLogicalWidth;
             int max = Math.Max(1600, (int)(Screen.FromControl(this).Bounds.Width / 1.2));
@@ -436,7 +454,8 @@ partial class Strip
             {
                 var area = Screen.FromRectangle(initialBounds).WorkingArea;
                 int room = left ? initialBounds.Right - area.Left : area.Right - initialBounds.Left;
-                max = Math.Min(max, (int)((room - margin - padLeft - padRight) / 1.2));
+                int outer=left?marginLeft:marginRight;
+                max = Math.Min(max, (int)((room - outer - padLeft - padRight) / 1.2));
             }
             opt.宽度 = Clamp((int)Math.Round(width / 1.2), min, max);
             targetWidth = (int)Math.Round(opt.宽度 * 1.2) + extras;
@@ -445,7 +464,7 @@ partial class Strip
         if ((edges & (Edges.Top | Edges.Bottom)) != 0)
         {
             // Resize the viewport from the original bounds, keeping line metrics fixed.
-            int original = initialBounds.Height - margin * 2 - padTop - padBottom;
+            int original = initialBounds.Height - marginTop - marginBottom - padTop - padBottom;
             int bands = HeaderBand + FooterBand;
             int minimum = MinimumReadingHeight;
             int limit = (int)Math.Min(AvailableTextHeight,Math.Min(Int32.MaxValue,(long)bands+50L*Step));
@@ -453,7 +472,7 @@ partial class Strip
             {
                 Rectangle area = Screen.FromRectangle(initialBounds).WorkingArea;
                 int room = top ? initialBounds.Bottom - area.Top : area.Bottom - initialBounds.Top;
-                limit = Math.Min(limit, room - 2 * margin - padTop - padBottom);
+                limit = Math.Min(limit, room - marginTop - marginBottom - padTop - padBottom);
             }
             int height = Clamp(original + (top ? -dy : dy), minimum, limit);
             // Snap to a whole row while dragging, including at the work-area limit.
@@ -469,7 +488,7 @@ partial class Strip
             opt.显示行数 = opt.多行模式 ? fullRows : initialRows;
             opt.末行可见像素 = bodyHeight % Step;
             opt.阅读高度 = height;
-            if (top) target.Y = initialBounds.Bottom - TextHeight - padTop - padBottom - margin * 2;
+            if (top) target.Y = initialBounds.Bottom - TextHeight - padTop - padBottom - marginTop - marginBottom;
         }
         if ((edges & (Edges.Left | Edges.Right)) != 0 || opt.多行模式 != initialMulti) history.Clear();
         LayoutWindow(target, targetWidth, LayoutPage);
@@ -489,8 +508,8 @@ partial class Strip
             if (opt.翻页方式 != TurnMode.像素位移)
             {
                 var area = Screen.FromControl(this).WorkingArea;
-                Left = Clamp(Left,area.Left-margin,area.Right-Width+margin);
-                Top = Clamp(Top,area.Top-margin,area.Bottom-Height+margin);
+                Left = Clamp(Left,area.Left-marginLeft,area.Right-Width+marginRight);
+                Top = Clamp(Top,area.Top-marginTop,area.Bottom-Height+marginBottom);
             }
             StoreOptions(); Save();
         }

@@ -2,7 +2,7 @@
 
 墨行是一款面向 Windows 的单行、多行可切换阅读器，重点提供细致、可持久化的阅读与界面设置。
 
-当前公开版本为阅读器本体，不包含联网授权服务、授权管理器或授权版客户端。
+当前版本为 **V1.0.2**，公开内容为阅读器本体，不包含联网授权服务、授权管理器或授权版客户端。
 
 ## 功能
 
@@ -12,8 +12,11 @@
 - 我的书架与最近阅读记录
 - 章节目录数字模糊筛选、书签管理和跳转查找
 - 字体文件导入、字重、字距、段距，以及可调高度、颜色、透明度和字符间隔的下划线
+- 自动换行与互斥的“不留空行”连续排版，支持长文快速反向翻页
 - 自定义界面配色、日间与黑夜模板
-- 可配置页眉、页脚、阅读区域边框与阅读进度条
+- 可配置页眉、页脚、正文背景边框线、四向进度条与可调透明留白
+- 所有不透明度均可选择独立设置或跟随文字透明度
+- 可折叠设置面板，并持久保存各面板展开/折叠状态
 - 托盘运行、可自定义托盘右键菜单、窗口依附、窗口穿透、全局滚轮控制和防截屏
 - 自定义快捷键与本地持久化设置
 
@@ -49,6 +52,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\test.ps1
 powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File .\test-interaction.ps1
+powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File .\test-reader-options.ps1
 powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File .\test-menus.ps1
 ```
 

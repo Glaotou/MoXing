@@ -122,7 +122,7 @@ try {
     Assert-True ($null -ne $state.Element('attach')) '依附关系和相对位置写入状态文件'
 
     $offset = Get-Private attachOffset
-    $margin = [int](Get-Private margin)
+    $marginLeft = [int](Get-Private marginLeft);$marginTop = [int](Get-Private marginTop)
     $sibling = Start-TestWindow $titleB 860 420
     Pump 1100
     $siblings = $script:type.GetField('attachSiblings', 36).GetValue($script:form)
@@ -144,7 +144,7 @@ try {
     Assert-True (Wait-Until {
         $rect = New-Object AttachNativeTest+RECT
         [AttachNativeTest]::GetWindowRect([IntPtr]$windowA2.Handle, [ref]$rect) | Out-Null
-        $script:form.Left -eq ($rect.Left + $offset.X - $margin) -and $script:form.Top -eq ($rect.Top + $offset.Y - $margin)
+        $script:form.Left -eq ($rect.Left + $offset.X - $marginLeft) -and $script:form.Top -eq ($rect.Top + $offset.Y - $marginTop)
     } 2000) '目标窗口移动时阅读器保持相对位置跟随'
 
     [AttachNativeTest]::ShowWindow([IntPtr]$windowA2.Handle, 6) | Out-Null
@@ -163,27 +163,27 @@ try {
     Assert-True (-not $script:form.ShowInTaskbar) '界面显示时不出现在任务栏'
     $options = Get-Private opt
     $step = [int]$script:type.GetProperty('Step', 36).GetValue($script:form)
-    $margin = [int](Get-Private margin)
+    $marginLeft = [int](Get-Private marginLeft);$marginRight = [int](Get-Private marginRight);$marginTop = [int](Get-Private marginTop);$marginBottom = [int](Get-Private marginBottom)
     $workHeight = [System.Windows.Forms.Screen]::FromControl($script:form).WorkingArea.Height
-    $contentLeft = $script:form.Left + $margin
+    $contentLeft = $script:form.Left + $marginLeft
     $oldWidth = $script:form.Width
     $oldHeight = $script:form.Height
     $options.四周留白 = 32
     Invoke-Private Apply
     Pump 100
-    $margin = [int](Get-Private margin)
-    Assert-True (($script:form.Left + $margin) -eq $contentLeft) '调整透明留白时内容位置保持不动'
+    $marginLeft = [int](Get-Private marginLeft);$marginRight = [int](Get-Private marginRight);$marginTop = [int](Get-Private marginTop);$marginBottom = [int](Get-Private marginBottom)
+    Assert-True (($script:form.Left + $marginLeft) -eq $contentLeft) '调整透明留白时内容位置保持不动'
     Assert-True ($script:form.Width -eq ($oldWidth + 32) -and $script:form.Height -eq ($oldHeight + 32)) '透明留白向四周扩展感应区域'
     $options.多行模式 = $false
     Invoke-Private Apply
     Pump 100
-    Assert-True ($script:form.Height -eq ([Math]::Min($step, $workHeight - $margin * 2) + $margin * 2)) '单行模式窗口高度与内容一致'
+    Assert-True ($script:form.Height -eq ([Math]::Min($step, $workHeight - $marginTop - $marginBottom) + $marginTop + $marginBottom)) '单行模式窗口高度与内容一致'
     $options.多行模式 = $true
     Invoke-Private Apply
     Pump 100
-    Assert-True ($script:form.Height -eq ([Math]::Min($step * $options.显示行数, $workHeight - $margin * 2) + $margin * 2)) '切到多行模式后完整高度可点击'
-    $textLeft = $script:form.Left + $margin + [int](Get-Private padLeft)
-    $textTop = $script:form.Top + $margin + [int](Get-Private padTop)
+    Assert-True ($script:form.Height -eq ([Math]::Min($step * $options.显示行数, $workHeight - $marginTop - $marginBottom) + $marginTop + $marginBottom)) '切到多行模式后完整高度可点击'
+    $textLeft = $script:form.Left + $marginLeft + [int](Get-Private padLeft)
+    $textTop = $script:form.Top + $marginTop + [int](Get-Private padTop)
     $oldContentWidth = [int]$script:type.GetProperty('ContentWidth', 36).GetValue($script:form)
     $beforePadsWidth = $script:form.Width
     $beforePadsHeight = $script:form.Height
@@ -193,7 +193,7 @@ try {
     $options.右边距 = 40
     Invoke-Private Apply
     Pump 100
-    Assert-True (($script:form.Left + $margin + [int](Get-Private padLeft)) -eq $textLeft -and ($script:form.Top + $margin + [int](Get-Private padTop)) -eq $textTop) '调整内容边距时文字位置保持不动'
+    Assert-True (($script:form.Left + $marginLeft + [int](Get-Private padLeft)) -eq $textLeft -and ($script:form.Top + $marginTop + [int](Get-Private padTop)) -eq $textTop) '调整内容边距时文字位置保持不动'
     Assert-True (([int]$script:type.GetProperty('ContentWidth', 36).GetValue($script:form)) -eq $oldContentWidth) '左右边距不压缩文字排版宽度'
     Assert-True ($script:form.Width -eq ($beforePadsWidth + 70) -and $script:form.Height -eq ($beforePadsHeight + 30)) '四个内容边距按方向扩展面板'
     $options.鼠标移出隐藏正文 = $false

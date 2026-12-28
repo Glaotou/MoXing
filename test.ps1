@@ -127,7 +127,7 @@ $opt.不透明度=100
 $bitmap=Invoke-Strip PaintPage @([int]$f.Width,300)
 $bytes=New-Object byte[] ($f.Width*300*4)
 $bitmap.CopyPixels($bytes,($f.Width*4),0)
-$m=[int]$t.GetField('margin',36).GetValue($f)
+$m=[int]$t.GetField('marginTop',36).GetValue($f)
 if($bytes[(5*$f.Width+5)*4+3] -gt 1){throw 'margin is not transparent'}
 if($bytes[(($m*$f.Width)+$m)*4+3] -gt 1){throw 'rounded corner is not transparent'}
 $centerX=[int]($f.Width/2);$centerY=[int]($m+150)

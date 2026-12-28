@@ -36,16 +36,21 @@ partial class Strip
         bool playbackChanged=false;
         Stop();
         double oldPixel=pixelOffset;
-        editing=true;
-        UpdateWheelHook();
-        idle.Stop();
-        cue.Stop();
-        Repaint();
         Preferences original=opt.Copy(), draft=original.Copy();
+        bool restoreHidden=!Visible||userAwayHidden;
         SuspendGlobalHotkeys();
         bool accepted=false;
         try
         {
+            // Settings is a modal editing workspace: keep the reader painted and
+            // visible behind it even when hover-hide or manual hide was active.
+            editing=true;
+            mouseAwayHidden=false;
+            if(!Visible)Show();
+            Repaint();
+            UpdateWheelHook();
+            idle.Stop();
+            cue.Stop();
             settingsView=new SettingsView(this,draft,playing,talking);
             SettingsView view=settingsView;
             ShowSettingsWindow(view.Dialog);
@@ -65,6 +70,7 @@ partial class Strip
                 mouseOver=Bounds.Contains(Forms.Control.MousePosition);
                 if (opt.翻页方式 == original.翻页方式) pixelOffset = oldPixel;
                 ApplyPreferences(true);
+                if(restoreHidden){if(Capture)Capture=false;Hide();}
             }
             finally
             {
@@ -109,6 +115,7 @@ partial class Strip
         readonly Forms.Timer borderDelay = new Forms.Timer { Interval=750 };
         readonly PropertyDescriptorCollection props=TypeDescriptor.GetProperties(typeof(Preferences));
         readonly Dictionary<string,Grid> rows=new Dictionary<string,Grid>();
+        readonly Dictionary<string,MiniSlider> sliderBars=new Dictionary<string,MiniSlider>();
         readonly Dictionary<string,TextBlock> shortcutHints=new Dictionary<string,TextBlock>();
         readonly Dictionary<string,KeyCap> shortcutCaps=new Dictionary<string,KeyCap>();
         public bool PlaybackChanged;
@@ -116,7 +123,8 @@ partial class Strip
         TextBlock liveStatus,shortcutCaptureHint;KeyCap shortcutCaptureCap;
         string shortcutCaptureId;
         bool preserveReadingHeight=true;
-        readonly Dictionary<string,int> minimums=new Dictionary<string,int>();
+        readonly HashSet<string> collapsedGroups=new HashSet<string>();
+        readonly Dictionary<string,double> minimums=new Dictionary<string,double>();
         readonly Dictionary<string,int> maximums=new Dictionary<string,int>();
         readonly Dictionary<string, int[]> limits = new Dictionary<string, int[]>
         {
@@ -135,7 +143,8 @@ partial class Strip
             { "下划线不透明度", new[] { 0, 100 } },
             { "下划线间隔", new[] { 0, 20 } },
             { "首行缩进", new[] { 0, 5 } },
-            { "显示行数", new[] { 2, 50 } },
+            { "显示行数", new[] { 1, 50 } },
+            { "透明度滚轮步长", new[] { 1, 100 } },
             { "边线高度", new[] { 1, 12 } },
             { "边线长度", new[] { 4, 100 } },
             { "循环间隔", new[] { 20, 2000 } },
@@ -146,6 +155,7 @@ partial class Strip
             { "自动滚动距离", new[] { 0, 50 } },
             { "滚轮间隔", new[] { 0, 5000 } },
             { "四周留白", new[] { 0, 100 } },
+            { "上留白", new[] { 0, 100 } },{ "下留白", new[] { 0, 100 } },{ "左留白", new[] { 0, 100 } },{ "右留白", new[] { 0, 100 } },
             { "圆角半径", new[] { 0, 40 } },
             { "每行毫秒", new[] { 0, 10000 } },
             { "擦除线不透明度", new[] { 0, 100 } },
@@ -158,6 +168,80 @@ partial class Strip
             { "阅读边框高度", new[] { 1, 12 } },
             { "阅读边框不透明度", new[] { 0, 100 } }
         };
+        // Short feature hints live on hover; pages no longer repeat long help paragraphs.
+        static readonly Dictionary<string,string> FieldHints=new Dictionary<string,string>{
+            {"文字色","正文与页眉页脚的基础文字颜色。"},{"背景色","阅读面板的背景颜色。"},{"高亮色","搜索命中文字的颜色。"},
+            {"文字不透明度","正文与装饰文字的不透明度，也是各“跟随文字透明度”的基准值。"},{"不透明度","阅读面板背景的独立不透明度；可勾选跟随文字透明度。"},{"圆角半径","阅读面板四角的圆角大小。"},
+            {"字体","选择系统字体，或导入字体文件。"},{"字体点数","正文字号。"},{"字重","正文字形粗细。"},
+            {"行高","一行文字占用的高度。"},{"行间距","相邻文字行之间的额外间距。"},{"字矩","相邻字符的额外间距。"},{"段矩","相邻段落之间的额外间距。"},
+            {"首行缩进","每段首行缩进的宽度。"},{"自动换行","文字到达页面宽度后自动折到下一行。"},{"不留空行","显示时去掉段间换行并连续折行；与自动换行互斥。"},
+            {"下划线样式","下划线的线条样式；选择“无”即关闭下划线。"},{"下划线高度","下划线的线条粗细。"},{"下划线间隔","虚线间隔或波浪长度。"},
+            {"下划线颜色","下划线的颜色。"},{"下划线不透明度","下划线的独立不透明度。"},{"下划线距离","下划线到文字基线的距离。"},
+            {"FontOutline","开启或关闭全部文字描边。"},{"FontOutlineWidth","描边线条宽度，最小 0.01 px。"},{"FontOutlineOpacity","描边的独立不透明度；可跟随文字透明度。"},{"FontOutlineColor","描边颜色。"},
+            {"FontShadow","开启或关闭全部文字阴影。"},{"FontShadowOffset","阴影相对文字的偏移，最小 0.01 px。"},{"FontShadowOpacity","阴影的独立不透明度；可跟随文字透明度。"},{"FontShadowColor","阴影颜色。"},
+            {"上边距","正文上方的文字效果留白。"},{"下边距","正文下方的文字效果留白。"},{"左边距","正文左侧的文字效果留白。"},{"右边距","正文右侧的文字效果留白。"},
+            {"宽度","阅读面板中正文的排版宽度。"},{"显示行数","正文显示高度；最低为一行。"},{"四周留白","同步模式下统一设置四边透明感应留白。"},{"上留白","正文面板上方的透明感应留白。"},{"下留白","正文面板下方的透明感应留白。"},{"左留白","正文面板左侧的透明感应留白。"},{"右留白","正文面板右侧的透明感应留白。"},
+            {"阅读边框","开启或关闭正文区域的背景边框线。"},{"阅读边框高度","背景边框线的线条粗细。"},{"阅读边框颜色","背景边框线的颜色。"},{"阅读边框不透明度","背景边框线的独立不透明度；可跟随文字透明度。"},
+            {"显示进度条","开启或关闭阅读进度条。"},{"进度条位置","进度条贴近面板的上、下、左或右侧。"},{"进度条方向","进度条从起点向终点增长的方向。"},
+            {"进度条高度","进度条的线条粗细。"},{"进度条颜色","进度条颜色。"},{"进度条不透明度","进度条的独立不透明度；可跟随文字透明度。"},
+            {"显示页眉","开启或关闭页眉。"},{"显示页脚","开启或关闭页脚。"},
+            {"页眉左","页眉左侧内容；长按可设置该槽位样式。"},{"页眉中","页眉中间内容；长按可设置该槽位样式。"},{"页眉右","页眉右侧内容；长按可设置该槽位样式。"},
+            {"页脚左","页脚左侧内容；长按可设置该槽位样式。"},{"页脚中","页脚中间内容；长按可设置该槽位样式。"},{"页脚右","页脚右侧内容；长按可设置该槽位样式。"},
+            {"启动边线","启动时播放圆角边框提示。"},{"边线高度","启动边线的线条粗细。"},{"边线长度","每段亮线的长度。"},{"循环间隔","亮线循环移动的间隔。"},{"边线时长","启动边线的总显示时间。"},{"边线颜色一","第一段亮线颜色。"},{"边线颜色二","第二段亮线颜色。"},
+            {"上一步","点击后按下新快捷键；Backspace/Delete 清除，Esc 取消。"},{"下一步","点击后按下新快捷键；Backspace/Delete 清除，Esc 取消。"},{"上一章","点击后按下新快捷键；Backspace/Delete 清除，Esc 取消。"},{"下一章","点击后按下新快捷键；Backspace/Delete 清除，Esc 取消。"},
+            {"老板键","隐藏或显示阅读器的全局快捷键。"},{"翻页方式","鼠标滚轮和阅读键的手动翻页方式。"},{"每次翻行数","手动按行翻动时每次前进行数。"},{"每次位移","手动滚动时每次移动的像素数。"},
+            {"自动翻页方式","自动翻页采用的翻动方式。"},{"自动每次翻行数","自动按行翻动时每次前进行数。"},{"自动滚动距离","自动滚动时每次移动的像素数。"},{"每行毫秒","自动翻页间隔；越小越快。"},
+            {"擦除线颜色","翻页擦除线的颜色。"},{"擦除线不透明度","翻页擦除线的独立不透明度；可跟随文字透明度。"},{"滚轮控制","滚轮监听范围；全屏模式可控制其他窗口上方的阅读器。"},{"滚轮间隔","连续滚轮的节流间隔；0 为不节流。"},{"透明度滚轮步长","Ctrl+滚轮每格调整背景不透明度的百分比。"},
+            {"鼠标移出隐藏正文","鼠标离开后隐藏正文，移入时恢复。"},{"鼠标移入按键","移入时直接显示，或按住指定键再显示。"},{"MouseRevealButton","移入显示使用的自定义鼠标键。"},{"双击隐藏窗口","双击正文隐藏阅读器。"},
+            {"自动隐藏","未翻页达到该时长后隐藏；0 为关闭。"},{"隐藏单位","自动隐藏的计时单位。"},{"自动关闭","未翻页达到该时长后保存并退出；0 为关闭。"},{"关闭单位","自动关闭的计时单位。"},
+            {"显示托盘图标","显示或隐藏系统托盘图标。"},{"窗口标题","阅读器与托盘图标的标题。"},{"图标路径","自定义程序与托盘图标；留空使用默认图标。"},
+            {"防截屏","阻止常见截图和录屏捕获阅读窗口。"},{"朗读语音","朗读使用系统默认语音或指定已安装语音。"},{"朗读速度","语音速度。"},{"朗读音量","语音音量。"},{"朗读音调","语音音调。"},{"朗读停顿","句间停顿时间。"},
+            {"自定义界面颜色","启用下方模板与配色方案。"},{"界面背景色","设置面板和菜单的页面背景。"},{"卡片背景色","设置卡片的背景颜色。"},{"控件背景色","输入框和普通按钮的背景颜色。"},
+            {"界面强调色","高亮、焦点和选中状态的颜色。"},{"界面文字色","设置界面的主要文字颜色。"},{"辅助文字色","标签和说明文字颜色。"},{"按钮悬停色","按钮悬停时的叠加色。"},
+            {"悬浮提示背景色","所有悬浮提示的背景颜色。"},{"悬浮提示文字色","所有悬浮提示的文字颜色。"},{"导航栏底色","设置导航栏的背景颜色。"},{"选中标签底色","当前导航标签的背景颜色。"}
+        };
+        static readonly Dictionary<string,string> GroupHints=new Dictionary<string,string>{
+            {"文字","字体、字号、行距与段落排版。"},{"下划线","下划线的样式、粗细、间隔、颜色、透明度和位置。"},{"字体描边","文字描边的开关、宽度、不透明度和颜色。"},{"字体阴影","文字阴影的开关、偏移、不透明度和颜色。"},{"内容边距（像素）","给文字特效留出空间；输入框上滚轮每次调整 1 px。"},
+            {"正文区域","正文尺寸、背景边框，以及内容边距、进度条和启动边线提示。"},{"进度条","可放在四边并按正反方向增长，自动避开正文。"},{"页眉与页脚","六个槽位可独立显示内容；长按槽位设置字体样式。"},
+            {"启动边线提示","启动时沿面板边框循环播放的两色亮线。"},{"阅读键","点击键帽后按新快捷键；清除或取消见悬浮提示。"},{"全局","两列显示全局按钮；长按任意按钮设置快捷键。"},
+            {"翻页与自动翻页","手动与自动参数分别保存；数字越小翻动越快。"},{"鼠标移出隐藏窗口","移入显示、移出隐藏和双击行为。"},{"未翻页计时隐藏","自动隐藏与自动关闭独立计时，0 为关闭。"},
+            {"托盘","设置托盘图标、标题和右键菜单项目。"},{"隐私","阻止截图或录屏获取阅读窗口。"},{"自定义朗读配置","本地系统语音、语速、音量、音调和停顿。"},
+            {"日志","导出运行日志以排查问题。"},{"系统","关于程序或恢复默认设置。"},{"自定义界面","启用后可选择模板并微调界面颜色。"},{"日间模板","点击一次应用整套日间配色。"},{"黑夜模板","点击一次应用整套黑夜配色。"},
+            {"界面与按钮","页面、卡片、控件、文字和提示气泡配色。"},{"导航与标签","导航栏与当前标签的配色。"},{"我的配色","点击空位保存配色，点击已有项应用；右键覆盖，长按重命名。"}
+        };
+        sealed class FoldHeader : TextBlock
+        {
+            readonly Action<FoldHeader> toggled;
+            public bool Expanded{get;private set;}
+            public FoldHeader(string title,bool expanded,Action<FoldHeader> onToggle){
+                Text=title;Foreground=Ui.FgDim;FontSize=11.5;FontFamily=Ui.UiFont;
+                VerticalAlignment=VerticalAlignment.Center;Margin=new Thickness(4,11,4,6);
+                Background=Brushes.Transparent;Cursor=Cursors.Hand;Focusable=true;
+                Expanded=expanded;toggled=onToggle;UpdateArrow();
+                System.Windows.Automation.AutomationProperties.SetName(this,title);
+            }
+            void UpdateArrow(){
+                var arrow=new StreamGeometry();
+                using(var path=arrow.Open()){
+                    if(Expanded){
+                        path.BeginFigure(new Point(1,2.5),false,false);
+                        path.LineTo(new Point(4,5.5),true,false);path.LineTo(new Point(7,2.5),true,false);
+                    }else{
+                        path.BeginFigure(new Point(2.5,1),false,false);
+                        path.LineTo(new Point(5.5,4),true,false);path.LineTo(new Point(2.5,7),true,false);
+                    }
+                }
+                var drawing=new GeometryDrawing(null,new Pen(Ui.FgDim,1.4){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round,LineJoin=PenLineJoin.Round},arrow);
+                var group=new DrawingGroup();group.Children.Add(drawing);
+                Background=new DrawingBrush(group){Viewbox=new Rect(0,0,8,8),ViewboxUnits=BrushMappingMode.Absolute,Stretch=Stretch.None,AlignmentX=AlignmentX.Right,AlignmentY=AlignmentY.Center};
+            }
+            public void Toggle(){Expanded=!Expanded;toggled(this);UpdateArrow();}
+            protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e){base.OnMouseLeftButtonUp(e);Toggle();e.Handled=true;}
+            protected override void OnKeyDown(KeyEventArgs e){
+                if(e.Key==Key.Space||e.Key==Key.Enter){Toggle();e.Handled=true;return;}
+                base.OnKeyDown(e);
+            }
+        }
         sealed class BuiltInPalette
         {
             public readonly string Name,Value;
@@ -184,6 +268,7 @@ partial class Strip
         {
             reader=owner;
             Draft=data;
+            foreach(string title in (Draft.折叠面板状态??"").Split(new[]{'|'},StringSplitOptions.RemoveEmptyEntries))collapsedGroups.Add(title);
             playActive=playing;
             talkActive=talking;
             Dialog=new ReaderPanel(owner,"墨行设置",468,false);
@@ -273,8 +358,23 @@ partial class Strip
         }
         void Preview()
         {
+            if(Draft.留白同步调整)Draft.上留白=Draft.下留白=Draft.左留白=Draft.右留白=Draft.四周留白;
+            else Draft.四周留白=Draft.上留白;
+            SyncWhitespaceControls();
             if(preserveReadingHeight&&Draft.阅读高度<=0&&(Draft.行高!=reader.opt.行高||Draft.行间距!=reader.opt.行间距))Draft.阅读高度=reader.TextHeight;
             reader.opt=Draft;ApplyDraftTheme();reader.ApplyPreferences(true);
+        }
+        void SyncWhitespaceControls()
+        {
+            string[] keys={"四周留白","上留白","下留白","左留白","右留白"};
+            foreach(string key in keys){
+                double value=Convert.ToDouble(props[key].GetValue(Draft),CultureInfo.InvariantCulture);
+                MiniSlider bar;if(sliderBars.TryGetValue(key,out bar))bar.Value=Math.Max(bar.Minimum,Math.Min(bar.Maximum,value));
+                FrameworkElement field;if(Fields.TryGetValue(key,out field)){
+                    TextBox input=field as TextBox;
+                    if(input!=null){string text=value.ToString("0.00",CultureInfo.InvariantCulture);if(input.Text!=text)input.Text=text;}
+                }
+            }
         }
         public void ClearBorder()
         {
@@ -284,8 +384,8 @@ partial class Strip
         }
         void MarkBorder(string key)
         {
-            if(key!="四周留白"&&!key.EndsWith("边距"))return;
-            reader.previewOuter=key=="四周留白";reader.previewPanel=!reader.previewOuter;
+            if(key!="四周留白"&&!key.EndsWith("边距")&&!key.EndsWith("留白"))return;
+            reader.previewOuter=key=="四周留白"||key.EndsWith("留白");reader.previewPanel=!reader.previewOuter;
             borderDelay.Stop();borderDelay.Start();
         }
         public void SelectPage(int index)
@@ -302,12 +402,31 @@ partial class Strip
         }
         void Group(StackPanel page,string title,params UIElement[] children)
         {
-            page.Children.Add(ReaderPanel.Caption(title));
-            page.Children.Add(ReaderPanel.Card(children));
+            Border card=ReaderPanel.Card(children);string hint;
+            FoldHeader caption=new FoldHeader(title,!collapsedGroups.Contains(title),delegate(FoldHeader header){
+                if(header.Expanded)collapsedGroups.Remove(title);else collapsedGroups.Add(title);
+                Draft.折叠面板状态=String.Join("|",collapsedGroups.OrderBy(x=>x,StringComparer.Ordinal).ToArray());
+                card.Visibility=header.Expanded?Visibility.Visible:Visibility.Collapsed;
+            });
+            if(GroupHints.TryGetValue(title,out hint))Ui.Tip(caption,hint);
+            page.Children.Add(caption);
+            card.Visibility=caption.Expanded?Visibility.Visible:Visibility.Collapsed;
+            if(hint!=null)Ui.Tip(card,hint);
+            page.Children.Add(card);
         }
+        void FlatGroup(StackPanel page,string title,params UIElement[] children)
+        {
+            TextBlock caption=ReaderPanel.Caption(title);string hint;
+            if(GroupHints.TryGetValue(title,out hint))Ui.Tip(caption,hint);
+            page.Children.Add(caption);
+            Border card=ReaderPanel.Card(children);if(hint!=null)Ui.Tip(card,hint);
+            page.Children.Add(card);
+        }
+        static Border Divider(){return new Border{Height=1,Background=Ui.Line,Opacity=0.72,Margin=new Thickness(4,10,4,5)};}
         Grid FieldRow(string key,string label,FrameworkElement input)
         {
             var row=ReaderPanel.Row(label,input);
+            string hint;if(FieldHints.TryGetValue(key,out hint))Ui.Tip(row,hint);
             rows[key]=row;
             return row;
         }
@@ -317,21 +436,36 @@ partial class Strip
         }
         void Refresh()
         {
-            Enable("显示行数",Draft.多行模式);
+            Enable("显示行数",true);
+            bool singleMargin=Draft.留白同步调整;
+            foreach(string key in new[]{"上留白","下留白","左留白","右留白"})Enable(key,!singleMargin);
+            MiniSlider marginBar;if(sliderBars.TryGetValue("四周留白",out marginBar)){marginBar.IsEnabled=singleMargin;marginBar.Opacity=singleMargin?1:0.4;}
+            FrameworkElement marginInput;if(Fields.TryGetValue("四周留白",out marginInput)){
+                marginInput.IsEnabled=singleMargin;marginInput.Opacity=singleMargin?1:0.4;
+                FrameworkElement well=marginInput.Parent as FrameworkElement;if(well!=null){well.IsEnabled=singleMargin;well.Opacity=singleMargin?1:0.4;}
+            }
             foreach(string key in new[]{"页眉左","页眉中","页眉右"})Enable(key,Draft.显示页眉);
             foreach(string key in new[]{"页脚左","页脚中","页脚右"})Enable(key,Draft.显示页脚);
             Enable("每次翻行数",Draft.翻页方式==TurnMode.按行);
             Enable("每次位移",Draft.翻页方式==TurnMode.像素位移);
             Enable("自动每次翻行数",Draft.自动翻页方式==TurnMode.按行);
             Enable("自动滚动距离",Draft.自动翻页方式==TurnMode.像素位移);
-            foreach(string key in new[]{"进度条高度","进度条颜色","进度条不透明度"})Enable(key,Draft.显示进度条);
+            foreach(string key in new[]{"进度条高度","进度条颜色","进度条不透明度","进度条位置","进度条方向"})Enable(key,Draft.显示进度条);
             bool erase=Draft.翻页方式==TurnMode.擦除||Draft.自动翻页方式==TurnMode.擦除;
             Enable("擦除线颜色",erase);
             Enable("擦除线不透明度",erase);
             foreach(string key in new[]{"边线高度","边线长度","循环间隔","边线颜色一","边线颜色二","边线时长"})Enable(key,Draft.启动边线);
-            Enable("MouseRevealButton",Draft.鼠标移入按键=="MouseButton");
+            bool underline=!String.IsNullOrEmpty(Draft.下划线样式)&&Draft.下划线样式!="无";
+            foreach(string key in new[]{"下划线高度","下划线间隔","下划线颜色","下划线不透明度","下划线距离"})Enable(key,underline);
+            foreach(string key in new[]{"阅读边框高度","阅读边框颜色","阅读边框不透明度"})Enable(key,Draft.阅读边框);
+            Enable("鼠标移入按键",Draft.鼠标移出隐藏正文);
+            Enable("MouseRevealButton",Draft.鼠标移出隐藏正文&&Draft.鼠标移入按键=="MouseButton");
+            Enable("滚轮间隔",Draft.滚轮控制!=WheelScope.关闭);
             foreach(string key in new[]{"FontOutlineWidth","FontOutlineOpacity","FontOutlineColor"})Enable(key,Draft.FontOutline);
             foreach(string key in new[]{"FontShadowOffset","FontShadowOpacity","FontShadowColor"})Enable(key,Draft.FontShadow);
+            Enable("段矩",!Draft.不留空行);
+            Enable("首行缩进",!Draft.不留空行);
+            foreach(string key in rows.Keys.Where(k=>k.StartsWith("托盘菜单",StringComparison.Ordinal)).ToArray())Enable(key,Draft.显示托盘图标);
         }
 
         void ExitReader()
@@ -342,10 +476,10 @@ partial class Strip
 
         void Build()
         {
-            host.Children.Clear();pages.Clear();Fields.Clear();rows.Clear();shortcutHints.Clear();shortcutCaps.Clear();
+            host.Children.Clear();pages.Clear();Fields.Clear();rows.Clear();sliderBars.Clear();shortcutHints.Clear();shortcutCaps.Clear();
             Fields["CustomTemplate1"]=new Border{Visibility=Visibility.Collapsed};Fields["CustomTemplate2"]=new Border{Visibility=Visibility.Collapsed};Fields["CustomTemplate3"]=new Border{Visibility=Visibility.Collapsed};Fields["CustomTemplate4"]=new Border{Visibility=Visibility.Collapsed};
             Fields["CustomTemplateName1"]=new Border{Visibility=Visibility.Collapsed};Fields["CustomTemplateName2"]=new Border{Visibility=Visibility.Collapsed};Fields["CustomTemplateName3"]=new Border{Visibility=Visibility.Collapsed};Fields["CustomTemplateName4"]=new Border{Visibility=Visibility.Collapsed};
-            foreach(string legacy in new[]{"上","下","左","右","自动播放","有声阅读","下一页","关键词","自动下一页","多行模式","快捷命令","快捷键版本","跟随系统主题","主按钮色","变色频率","边线版本","页眉内容","页脚内容","页眉位置","页脚位置","页眉页脚版本","页眉左样式","页眉中样式","页眉右样式","页脚左样式","页脚中样式","页脚右样式","网页代理","字体文件","字体点数","阅读高度","托盘菜单版本"})Fields[legacy]=new Border{Visibility=Visibility.Collapsed};
+            foreach(string legacy in new[]{"上","下","左","右","自动播放","有声阅读","下一页","关键词","自动下一页","多行模式","快捷命令","快捷键版本","跟随系统主题","主按钮色","变色频率","边线版本","页眉内容","页脚内容","页眉位置","页脚位置","页眉页脚版本","页眉左样式","页眉中样式","页眉右样式","页脚左样式","页脚中样式","页脚右样式","网页代理","字体文件","字体点数","阅读高度","托盘菜单版本","折叠面板状态"})Fields[legacy]=new Border{Visibility=Visibility.Collapsed};
             minimums.Clear();maximums.Clear();
             Theme.Selected=Draft.\u81ea\u5b9a\u4e49\u754c\u9762\u989c\u8272?-1:(Draft.\u8ddf\u968f\u7cfb\u7edf\u4e3b\u9898?0:(Draft.\u65e5\u95f4\u6a21\u5f0f?1:2));
             Fields["日间模式"]=Theme;
@@ -354,22 +488,24 @@ partial class Strip
             var control=Page();
             ReadPage(control);
             var look=Page();
-            Group(look,"\u989c\u8272",Palette("\u6587\u5b57\u8272","\u6587\u5b57","#FFFFFF #E8E6E0 #C0C4C8 #8A9099 #3B3228 #000000 #F9E2AF #A6E3A1"),Palette("\u80cc\u666f\u8272","\u80cc\u666f","#000000 #1E1F22 #2B2D31 #0F1B2D #3B3228 #FFFFFF #F5F1E6 #C7EDCC"),Palette("\u9ad8\u4eae\u8272","\u9ad8\u4eae","#FF0000 #FF947F #F9E2AF #A6E3A1 #74C7EC #5B9BFF #CBA6F7 #F5C2E7"),Slider("\u6587\u5b57\u4e0d\u900f\u660e\u5ea6","\u6587\u5b57\u4e0d\u900f\u660e\u5ea6","%"),Slider("\u4e0d\u900f\u660e\u5ea6","\u80cc\u666f\u4e0d\u900f\u660e\u5ea6","%"),Slider("\u5706\u89d2\u534a\u5f84","\u5706\u89d2\u534a\u5f84","px"));
+            Group(look,"\u989c\u8272",Palette("\u6587\u5b57\u8272","\u6587\u5b57","#FFFFFF #E8E6E0 #C0C4C8 #8A9099 #3B3228 #000000 #F9E2AF #A6E3A1"),Palette("\u80cc\u666f\u8272","\u80cc\u666f","#000000 #1E1F22 #2B2D31 #0F1B2D #3B3228 #FFFFFF #F5F1E6 #C7EDCC"),Palette("\u9ad8\u4eae\u8272","\u9ad8\u4eae","#FF0000 #FF947F #F9E2AF #A6E3A1 #74C7EC #5B9BFF #CBA6F7 #F5C2E7"),Slider("\u6587\u5b57\u4e0d\u900f\u660e\u5ea6","\u6587\u5b57\u4e0d\u900f\u660e\u5ea6","%"),Slider("\u4e0d\u900f\u660e\u5ea6","\u80cc\u666f\u4e0d\u900f\u660e\u5ea6","%","背景跟随文字透明度","跟随文字透明度"),Slider("\u5706\u89d2\u534a\u5f84","\u5706\u89d2\u534a\u5f84","px"));
             var weights=Preferences.字重选项;
             Grid fontSizeRow;
             var fontRow=FontRow(out fontSizeRow);
-            Group(look,"文字",fontRow,fontSizeRow,DropdownChoice("字重","字重",weights,Math.Max(0,Array.IndexOf(weights,Draft.字重)),i=>Draft.字重=weights[i]),Slider("行高","行高","px"),Slider("行间距","行间距","px"),Slider("字矩","字矩","px"),Slider("段矩","段矩","px"),Slider("首行缩进","首行缩进","字宽"),
-                Switch("自动换行","自动换行"));
-            Group(look,"文字效果",
+            var textSections=new StackPanel();
+            Group(textSections,"下划线",
                 DropdownChoice("下划线样式","下划线样式",Preferences.下划线选项,Math.Max(0,Array.IndexOf(Preferences.下划线选项,Draft.下划线样式)),i=>Draft.下划线样式=Preferences.下划线选项[i]),
                 Slider("下划线高度","下划线高度","px"),Slider("下划线间隔","字符间隔","px"),
                 Palette("下划线颜色","下划线颜色","#000000 #FFFFFF #EF4444 #F97316 #EAB308 #22C55E #3B82F6 #8B5CF6"),
-                Slider("下划线不透明度","下划线不透明度","%","下划线跟随文字透明度","跟随文字透明度"),Slider("下划线距离","距文字","px"),
-                Switch("FontOutline","字体描边"),Slider("FontOutlineWidth","描边宽度","px"),Slider("FontOutlineOpacity","描边不透明度","%"),
-                Palette("FontOutlineColor","描边颜色","#000000 #FFFFFF #374151 #EF4444 #3B82F6 #10B981"),
-                Switch("FontShadow","字体阴影"),ShadowOffsetRow(),Slider("FontShadowOpacity","阴影不透明度","%"),
+                Slider("下划线不透明度","下划线不透明度","%","下划线跟随文字透明度","跟随文字透明度"),Slider("下划线距离","距文字","px"));
+            Group(textSections,"字体描边",
+                Switch("FontOutline","字体描边"),Slider("FontOutlineWidth","描边宽度","px"),Slider("FontOutlineOpacity","描边不透明度","%","FontOutlineFollowText","跟随文字透明度"),
+                Palette("FontOutlineColor","描边颜色","#000000 #FFFFFF #374151 #EF4444 #3B82F6 #10B981"));
+            Group(textSections,"字体阴影",
+                Switch("FontShadow","字体阴影"),ShadowOffsetRow(),Slider("FontShadowOpacity","阴影不透明度","%","FontShadowFollowText","跟随文字透明度"),
                 Palette("FontShadowColor","阴影颜色","#000000 #FFFFFF #374151 #EF4444 #3B82F6 #10B981"));
-            look.Children.Add(ReaderPanel.Note("下划线高度只改变线条粗细；字符间隔控制虚线段之间的空隙并保持不受高度影响。距离表示从文字基线向下移动的像素数，勾选“跟随文字透明度”时忽略独立不透明度。"));
+            Group(look,"文字",fontRow,fontSizeRow,DropdownChoice("字重","字重",weights,Math.Max(0,Array.IndexOf(weights,Draft.字重)),i=>Draft.字重=weights[i]),Slider("行高","行高","px"),Slider("行间距","行间距","px"),Slider("字矩","字矩","px"),Slider("段矩","段矩","px"),Slider("首行缩进","首行缩进","字宽"),
+                Switch("自动换行","自动换行"),Switch("不留空行","不留空行"),textSections);
             var pads=new UniformGrid{Rows=1};
             foreach(string side in new[]{"上","下","左","右"})
             {
@@ -377,17 +513,27 @@ partial class Strip
                 var input=Number(key,0,200,null); input.Width=58;
                 pads.Children.Add(ReaderPanel.Row(side,input,21));
             }
-            Group(look,"内容边距（像素）",pads);
-            look.Children.Add(ReaderPanel.Note("基础文字仍限制在原阅读区域内，阴影、描边、下划线等文字效果可以延伸显示到内容边距留出的空间。"));
-            Group(look,"阅读区域",Slider("宽度","正文宽度",""),
-                Slider("显示行数","正文高度","行"),Slider("四周留白","四周透明留白","px"),
-                Switch("阅读边框","边框线"),Slider("阅读边框高度","边框高度","px"),
+            var readingSections=new StackPanel();
+            Group(readingSections,"内容边距（像素）",pads);
+            var outerMargins=new StackPanel();
+            outerMargins.Children.Add(Slider("四周留白","四周透明留白","px","留白同步调整","同步调整"));
+            foreach(string direction in new[]{"上","下","左","右"})outerMargins.Children.Add(Slider(direction+"留白",direction+"留白","px"));
+            Group(look,"正文区域",Slider("宽度","正文宽度",""),
+                Slider("显示行数","正文高度","行"),outerMargins,
+                Switch("阅读边框","背景边框线"),Slider("阅读边框高度","边框高度","px"),
                 Palette("阅读边框颜色","边框颜色","#5B9BFF #FFFFFF #000000 #EF4444 #F97316 #22C55E #8B5CF6"),
-                Slider("阅读边框不透明度","不透明度","%","阅读边框跟随文字透明度","跟随文字透明度"));
-            look.Children.Add(ReaderPanel.Note("阅读区域边框沿圆角正文面板边缘绘制；勾选“跟随文字透明度”时忽略边框独立不透明度。"));
-            Group(look,"底部进度条",Switch("显示进度条","显示进度条"),Slider("进度条高度","进度条高度","px"),
-                Palette("进度条颜色","进度条颜色","#5B9BFF #FFFFFF #000000 #FF4D4F #22C55E #F59E0B #A855F7"),Slider("进度条不透明度","不透明度","%"));
-            look.Children.Add(ReaderPanel.Note("底部进度条默认关闭；开启后可单独调整高度、颜色和不透明度，并随正文阅读位置更新。"));
+                Slider("阅读边框不透明度","不透明度","%","阅读边框跟随文字透明度","跟随文字透明度"),readingSections);
+            string[] progressPositions={"上","下","左","右"};
+            string[] progressDirections=Draft.进度条位置=="左"||Draft.进度条位置=="右"?new[]{"从上到下","从下到上"}:new[]{"从左到右","从右到左"};
+            Group(readingSections,"进度条",Switch("显示进度条","显示进度条"),
+                DropdownChoice("进度条位置","进度条位置",progressPositions,Array.IndexOf(progressPositions,Draft.进度条位置),i=>{
+                    double offset=Dialog.Scroll.VerticalOffset;
+                    Draft.进度条位置=progressPositions[i];NormalizeNewOptions(Draft);
+                    Build();SelectPage(1);Dialog.Scroll.ScrollToVerticalOffset(offset);
+                }),
+                DropdownChoice("进度条方向","朝向方向",progressDirections,Array.IndexOf(progressDirections,Draft.进度条方向),i=>Draft.进度条方向=progressDirections[i]),
+                Slider("进度条高度","进度条粗细","px"),
+                Palette("进度条颜色","进度条颜色","#5B9BFF #FFFFFF #000000 #FF4D4F #22C55E #F59E0B #A855F7"),Slider("进度条不透明度","不透明度","%","进度条跟随文字透明度","跟随文字透明度"));
             var slotOptions=new[]{"不显示"}.Concat(Preferences.页眉页脚选项).ToArray();
             Func<string,int> slotIndex=value=>String.IsNullOrEmpty(value)?0:Math.Max(1,Array.IndexOf(Preferences.页眉页脚选项,value)+1);
             Group(look,"页眉与页脚",
@@ -399,51 +545,44 @@ partial class Strip
                 DropdownChoice("页脚左","页脚 · 左",slotOptions,slotIndex(Draft.页脚左),ChromeOptionUpdate("页脚左","页脚 · 左"),delegate{EditChromeStyle("页脚左样式");}),
                 DropdownChoice("页脚中","页脚 · 中",slotOptions,slotIndex(Draft.页脚中),ChromeOptionUpdate("页脚中","页脚 · 中"),delegate{EditChromeStyle("页脚中样式");}),
                 DropdownChoice("页脚右","页脚 · 右",slotOptions,slotIndex(Draft.页脚右),ChromeOptionUpdate("页脚右","页脚 · 右"),delegate{EditChromeStyle("页脚右样式");}));
-            look.Children.Add(ReaderPanel.Note("页眉和页脚各有左、中、右三个槽位，最多同时显示六项；选择“不显示”可留空对应位置。长按任意槽位下拉框可单独设置该位置的系统字体、字形、字号和颜色。“章节”、章节序号/总数和页码类选项在长篇首次计算时可能短暂停顿，选择后会弹窗提醒。"));
-            Group(look,"\u521d\u59cb\u8fb9\u7ebf\u63d0\u793a",Switch("\u542f\u52a8\u8fb9\u7ebf","\u542f\u52a8\u8fb9\u7ebf"),
+            Group(readingSections,"\u542f\u52a8\u8fb9\u7ebf\u63d0\u793a",Switch("\u542f\u52a8\u8fb9\u7ebf","\u542f\u52a8\u8fb9\u7ebf"),
                 Slider("\u8fb9\u7ebf\u9ad8\u5ea6","\u8fb9\u7ebf\u9ad8\u5ea6","px"),
                 Slider("\u8fb9\u7ebf\u957f\u5ea6","\u7ebf\u6bb5\u957f\u5ea6","px"),
                 Slider("\u5faa\u73af\u95f4\u9694","\u5faa\u73af\u95f4\u9694","ms/次"),
                 Slider("\u8fb9\u7ebf\u65f6\u957f","\u663e\u793a\u65f6\u957f","\u6beb\u79d2"),
                 Palette("\u8fb9\u7ebf\u989c\u8272\u4e00","\u989c\u8272\u4e00","#FF0000 #FF4D4F #FF7A45 #EF4444 #F43F5E #E11D48"),
                 Palette("\u8fb9\u7ebf\u989c\u8272\u4e8c","\u989c\u8272\u4e8c","#0000FF #1677FF #2563EB #3B82F6 #06B6D4 #10B981"));
-            look.Children.Add(ReaderPanel.Note("两色线段沿圆角边框交替循环；颜色可点选，右键色点可自定义，循环间隔默认 200 毫秒。"));
-            look.Children.Add(ReaderPanel.Note("\u5207\u6362\u65e5\u95f4\u3001\u9ed1\u591c\u6216\u81ea\u5b9a\u4e49\u65f6\u4f1a\u7acb\u5373\u751f\u6548\u3002"));
 
             var readingKeys=new UniformGrid{Columns=2};
             foreach(string key in new[]{"上一步","下一步","上一章","下一章"})readingKeys.Children.Add(KeyRow(key));
-            Group(control,"阅读键",readingKeys);
+            FlatGroup(control,"阅读键",readingKeys);
             var globalActions=new UniformGrid{Columns=2};
             globalActions.Children.Add(KeyRow("老板键",true,"隐藏/显示"));
             foreach(UIElement item in WindowActions())globalActions.Children.Add(item);
-            Group(control,"全局",globalActions);
-            control.Children.Add(ReaderPanel.Note("上一步、下一步跟随当前翻页方式；上一章、下一章按正文标题定位。长按任意功能按钮即可录入快捷键；按 Backspace 或 Delete 清除，Esc 取消修改。带 Ctrl、Alt 或 Shift 的组合可全局使用，其余仅在本窗口内有效。"+reader.conflicts));
+            FlatGroup(control,"全局",globalActions);
+            Ui.Tip(globalActions,"长按按钮设置快捷键；Backspace/Delete 清除，Esc 取消。Ctrl/Alt/Shift 组合可全局使用。"+reader.conflicts);
 
             Group(control,"翻页与自动翻页",Choice("翻页方式","手动翻页方式",new[]{"按行","整页","滚动","擦除"},(int)Draft.翻页方式,i=>Draft.翻页方式=(TurnMode)i),
                 Slider("每次翻行数","手动每次翻动","行"),Slider("每次位移","手动滚动距离","px"),
+                Divider(),
                 Choice("自动翻页方式","自动翻页方式",new[]{"按行","整页","滚动","擦除"},(int)Draft.自动翻页方式,i=>Draft.自动翻页方式=(TurnMode)i),
                 Slider("自动每次翻行数","自动每次翻动","行"),Slider("自动滚动距离","自动滚动距离","px"),Slider("每行毫秒","自动翻页间隔","毫秒"),
-                Palette("擦除线颜色","擦除线颜色","#5B9BFF #FFFFFF #000000 #FF4D4F #22C55E #F59E0B #A855F7"),Slider("擦除线不透明度","擦除线不透明度","%"),
+                Divider(),
+                Palette("擦除线颜色","擦除线颜色","#5B9BFF #FFFFFF #000000 #FF4D4F #22C55E #F59E0B #A855F7"),Slider("擦除线不透明度","擦除线不透明度","%","擦除线跟随文字透明度","跟随文字透明度"),
                 Choice("滚轮控制","滚轮控制",new[]{"关闭","当前窗口","全屏"},(int)Draft.滚轮控制,i=>Draft.滚轮控制=(WheelScope)i),
-                Slider("滚轮间隔","滚轮间隔","毫秒"));
-            control.Children.Add(ReaderPanel.Note("自动翻页中，滚动距离和自动翻页间隔数字越小翻页速度越快。手动输入数字可突破滑动条限制。"));
-            control.Children.Add(ReaderPanel.Note("手动与自动的翻页方式、每次翻动行数和滚动距离分别保存；擦除线样式与自动翻页间隔为共用设置。"));
-            control.Children.Add(ReaderPanel.Note("滚轮间隔填 0 时不节流；大于 0 时，同一时间间隔内连续滚轮只执行第一次。全屏模式可在其他窗口上方滚动鼠标控制阅读；Ctrl+滚轮在主页面调整背景不透明度，离开主页面后留给下层窗口。"));
-            Group(control,"鼠标与窗口",Switch("鼠标移出隐藏正文","移出隐藏正文"),
+                Slider("滚轮间隔","滚轮触发间隔","毫秒"),Slider("透明度滚轮步长","Ctrl+滚轮透明度步长","%/格"));
+            Group(control,"鼠标移出隐藏窗口",Switch("鼠标移出隐藏正文","移出隐藏正文"),
                 Choice("\u9f20\u6807\u79fb\u5165\u6309\u952e","\u79fb\u5165\u663e\u793a",new[]{"\u76f4\u63a5","Ctrl","Shift","Alt","\u81ea\u5b9a\u4e49"},Math.Max(0,Array.IndexOf(new[]{"None","Ctrl","Shift","Alt","MouseButton"},Draft.鼠标移入按键)),i=>Draft.鼠标移入按键=new[]{"None","Ctrl","Shift","Alt","MouseButton"}[i]),
                 RevealKeyRow(),
                 Switch("双击隐藏窗口","双击隐藏窗口"));
-            Group(control,"未翻页计时",TimeoutRow(true),TimeoutRow(false));
-            control.Children.Add(ReaderPanel.Note("两项计时独立运行，填 0 可停用对应功能。自动关闭会保存进度并退出。"));
-            control.Children.Add(ReaderPanel.Note("阅读区命令执行后会立即保存当前设置。“关于”位于“高级”，“退出”在右上角。"));
+            Group(control,"未翻页计时隐藏",TimeoutRow(true),TimeoutRow(false));
             var advanced=Page();
+            Group(advanced,"系统",Tiles(2,RunButton("about","关于",reader.About,bindShortcut:false),RunButton("reset-defaults","恢复默认",delegate{Draft=new Preferences();ResolveThemePreference(Draft);collapsedGroups.Clear();preserveReadingHeight=false;Build();Preview();preserveReadingHeight=true;},bindShortcut:false)));
             var trayMenu=TrayMenuEditor();
             Group(advanced,"托盘",
                 Switch("显示托盘图标","显示托盘图标"),TextField("窗口标题","托盘标题"),TextField("图标路径"),
                 ReaderPanel.Caption("右键托盘菜单项目"),trayMenu);
-            advanced.Children.Add(ReaderPanel.Note("“显示托盘图标”关闭后仅隐藏托盘图标，程序继续运行；托盘图标支持 .ico、.png、.jpg、.jpeg、.exe、.dll，留空使用默认图标。右键托盘菜单项目按阅读、阅读栏、全局分组，右侧复选框控制是否显示，自定义后立即生效并保存。"));
             Group(advanced,"隐私",Switch("防截屏","防截屏"));
-            advanced.Children.Add(ReaderPanel.Note("防截屏使用 Windows 窗口捕获排除功能，阻止常见截图和录屏获取阅读窗口。"));
             string[] speechVoices=new[]{"跟随系统默认"}.Concat(Strip.InstalledSpeechVoices()).ToArray();
             int speechVoiceIndex=String.IsNullOrWhiteSpace(Draft.朗读语音)?0:Math.Max(0,Array.FindIndex(speechVoices,n=>String.Equals(n,Draft.朗读语音,StringComparison.OrdinalIgnoreCase)));
             Group(advanced,"自定义朗读配置",
@@ -452,22 +591,18 @@ partial class Strip
                 Slider("朗读音量","音量","%"),
                 Slider("朗读音调","音调","%"),
                 Slider("朗读停顿","句间停顿","毫秒"));
-            advanced.Children.Add(ReaderPanel.Note("朗读使用 Windows 已安装的 System.Speech 本地语音。语音、语速、音量、音调和句间停顿会持久保存；句间停顿可手动输入到 30000 毫秒。"));
             Group(advanced,"日志",RunButton("log-export","导出日志",delegate{reader.ExportLog(Dialog);},bindShortcut:false));
-            advanced.Children.Add(ReaderPanel.Note("日志用于排查问题；点击“导出日志”可选择保存位置。"));
-            Group(advanced,"系统",Tiles(2,RunButton("about","关于",reader.About,bindShortcut:false),RunButton("reset-defaults","恢复默认",delegate{Draft=new Preferences();ResolveThemePreference(Draft);preserveReadingHeight=false;Build();Preview();preserveReadingHeight=true;},bindShortcut:false)));
             var custom=look;
+            var customSections=new StackPanel();
             var customPreview=BuildCustomPreview();
             Fields["CustomPreview"]=customPreview;
-            Group(custom,"自定义界面",Switch("自定义界面颜色","启用自定义界面"));
-            Group(custom,"日间模板",BuildBuiltInTemplates(true));
-            Group(custom,"黑夜模板",BuildBuiltInTemplates(false));
-            Group(custom,"\u8c03\u6574\u6548\u679c\u9884\u89c8",customPreview);
-            custom.Children.Add(ReaderPanel.Note("先选一套模板，再用下方色块微调；右键任意色块可自定义颜色。"));
-            Group(custom,"\u754c\u9762\u4e0e\u6309\u94ae",Palette("\u754c\u9762\u80cc\u666f\u8272","1. 页面背景","#F7FAFC #FAFAFA #F5F7F5 #FFF7F2 #FFFFFF #F1F5F9"),Palette("\u5361\u7247\u80cc\u666f\u8272","2. 卡片背景","#FFFFFF #F8FAFC #F5F5F4 #FEFCE8 #F4F4F5 #EEF1F4"),Palette("\u63a7\u4ef6\u80cc\u666f\u8272","3. 按钮","#F0F7FF #E5E7EB #EAF3EE #FCE8DD #E7EDF4 #E9ECEF"),Palette("\u754c\u9762\u5f3a\u8c03\u8272","4. 高亮色","#0958D9 #3B82F6 #10B981 #F97316 #1677FF #6B7280"),Palette("\u754c\u9762\u6587\u5b57\u8272","5. 主文字","#1D2129 #111827 #0B1F17 #3B2A20 #1F2937 #4B5563"),Palette("\u8f85\u52a9\u6587\u5b57\u8272","6. 辅助文字","#86909C #6B7280 #42665A #9A6F5E #64748B #7C8490"),Palette("\u6309\u94ae\u60ac\u505c\u8272","7. 悬停状态","#0958D9 #3F3F46 #059669 #C2412D #1D4ED8 #1F2937"),Palette("悬浮提示背景色","8. 悬浮提示背景","#FFFFFF #F8FAFC #F4F8FD #18243A #0F172A #2B2D31"),Palette("悬浮提示文字色","9. 悬浮提示文字","#17243A #111827 #1D2129 #F1F5F9 #FFFFFF #F8FAFC"));
-            Group(custom,"\u5bfc\u822a\u4e0e\u6807\u7b7e",Palette("\u5bfc\u822a\u680f\u5e95\u8272","10. 导航栏","#EAF2FF #F3F4F6 #EAF3EE #FFF0E7 #E5EBF2 #ECEFF3"),Palette("\u9009\u4e2d\u6807\u7b7e\u5e95\u8272","11. 选中标签","#FFFFFF #F0F7FF #E6F4EA #FFF0E7 #E5EBF2 #EDE9FE"));
-            custom.Children.Add(ReaderPanel.Note("点击空位保存当前配色；点击已有配色应用，右键可覆盖保存；长按任意槽位左键可重命名。"));
-            Group(custom,"我的配色",BuildCustomTemplateSlots());
+            Group(customSections,"日间模板",BuildBuiltInTemplates(true));
+            Group(customSections,"黑夜模板",BuildBuiltInTemplates(false));
+            Group(customSections,"\u8c03\u6574\u6548\u679c\u9884\u89c8",customPreview);
+            Group(customSections,"\u754c\u9762\u4e0e\u6309\u94ae",Palette("\u754c\u9762\u80cc\u666f\u8272","1. 页面背景","#F7FAFC #FAFAFA #F5F7F5 #FFF7F2 #FFFFFF #F1F5F9"),Palette("\u5361\u7247\u80cc\u666f\u8272","2. 卡片背景","#FFFFFF #F8FAFC #F5F5F4 #FEFCE8 #F4F4F5 #EEF1F4"),Palette("\u63a7\u4ef6\u80cc\u666f\u8272","3. 按钮","#F0F7FF #E5E7EB #EAF3EE #FCE8DD #E7EDF4 #E9ECEF"),Palette("\u754c\u9762\u5f3a\u8c03\u8272","4. 高亮色","#0958D9 #3B82F6 #10B981 #F97316 #1677FF #6B7280"),Palette("\u754c\u9762\u6587\u5b57\u8272","5. 主文字","#1D2129 #111827 #0B1F17 #3B2A20 #1F2937 #4B5563"),Palette("\u8f85\u52a9\u6587\u5b57\u8272","6. 辅助文字","#86909C #6B7280 #42665A #9A6F5E #64748B #7C8490"),Palette("\u6309\u94ae\u60ac\u505c\u8272","7. 悬停状态","#0958D9 #3F3F46 #059669 #C2412D #1D4ED8 #1F2937"),Palette("悬浮提示背景色","8. 悬浮提示背景","#FFFFFF #F8FAFC #F4F8FD #18243A #0F172A #2B2D31"),Palette("悬浮提示文字色","9. 悬浮提示文字","#17243A #111827 #1D2129 #F1F5F9 #FFFFFF #F8FAFC"));
+            Group(customSections,"\u5bfc\u822a\u4e0e\u6807\u7b7e",Palette("\u5bfc\u822a\u680f\u5e95\u8272","10. 导航栏","#EAF2FF #F3F4F6 #EAF3EE #FFF0E7 #E5EBF2 #ECEFF3"),Palette("\u9009\u4e2d\u6807\u7b7e\u5e95\u8272","11. 选中标签","#FFFFFF #F0F7FF #E6F4EA #FFF0E7 #E5EBF2 #EDE9FE"));
+            Group(customSections,"我的配色",BuildCustomTemplateSlots());
+            Group(custom,"自定义界面",Switch("自定义界面颜色","启用自定义界面"),customSections);
 
             foreach(var field in Fields)
                 System.Windows.Automation.AutomationProperties.SetName(field.Value,field.Key);
@@ -630,7 +765,7 @@ partial class Strip
                 string caption=empty?(name.Length==0?"\u5f85\u6dfb\u52a0":name+"（待添加）"):(name.Length==0?"\u81ea\u5b9a\u4e49\u914d\u8272 "+(slot+1):name);
                 var captionLabel=Ui.Label(caption,Ui.Fg,12.5);captionLabel.TextTrimming=TextTrimming.CharacterEllipsis;
                 var tile=Ui.ButtonShell(captionLabel,empty?(name.Length==0?"\u70b9\u51fb\u4fdd\u5b58\u5f53\u524d\u914d\u8272\uff1b\u957f\u6309\u5de6\u952e\u91cd\u547d\u540d":"\u70b9\u51fb\u5f53\u524d\u914d\u8272\u4fdd\u5b58\u5230\u6b64\u540d\u79f0\uff1b\u957f\u6309\u5de6\u952e\u91cd\u547d\u540d"): "\u70b9\u51fb\u5e94\u7528\uff1b\u957f\u6309\u5de6\u952e\u91cd\u547d\u540d\uff1b\u53f3\u952e\u8986\u76d6\u4fdd\u5b58",delegate{string current=TemplateValue(slot);if(String.IsNullOrWhiteSpace(current))SaveCustomTemplate(slot);else ApplyCustomTemplate(slot,current);},delegate{RenameCustomTemplate(slot);});
-                tile.Margin=new Thickness(3);tile.Padding=new Thickness(12,9,12,9);tile.Background=empty?Ui.Input:Ui.CardBg;
+                tile.Margin=new Thickness(3);tile.Padding=new Thickness(12,9,12,9);Ui.SetButtonBackground(tile,empty?Ui.Input:Ui.CardBg);
                 tile.MouseRightButtonUp+=delegate(object sender,MouseButtonEventArgs e){e.Handled=true;SaveCustomTemplate(slot);};grid.Children.Add(tile);
             }
             return grid;
@@ -708,6 +843,10 @@ partial class Strip
             Fields[key]=sw;
             sw.Toggled+=delegate{
                 props[key].SetValue(Draft,sw.IsOn);
+                if(sw.IsOn&&(key=="自动换行"||key=="不留空行")){
+                    string other=key=="自动换行"?"不留空行":"自动换行";
+                    props[other].SetValue(Draft,false);((ToggleSwitch)Fields[other]).IsOn=false;
+                }
                 if(key=="自定义界面颜色")Theme.Selected=Draft.自定义界面颜色?-1:(Draft.跟随系统主题?0:(Draft.日间模式?1:2));
                 if(key=="多行模式"){Draft.末行可见像素=0;Draft.阅读高度=0;}
                 Refresh();Preview();
@@ -757,6 +896,8 @@ partial class Strip
                     Preview();
                 };
                 var row=ReaderPanel.Row(label,toggle,92);
+                rows[key]=row;
+                Ui.Tip(row,"控制“"+label+"”是否显示在托盘右键菜单。");
                 toggle.RenderTransform=new TranslateTransform(-30,0);
                 if(((i/2)&1)==1){
                     row.RenderTransform=new TranslateTransform(30,0);
@@ -781,7 +922,12 @@ partial class Strip
             if(key=="每次位移"||key=="自动滚动距离")return DecimalSlider(key,label,unit);
             var bounds=limits[key];
             var prop=props[key];bool decimalValue=prop.PropertyType==typeof(double);
-            var bar=new MiniSlider{Minimum=bounds[0],Maximum=bounds[1],Value=Convert.ToDouble(prop.GetValue(Draft),CultureInfo.InvariantCulture),Step=decimalValue?0.01:1};
+            double shownValue=Convert.ToDouble(prop.GetValue(Draft),CultureInfo.InvariantCulture);
+            bool actualSingleLine=key=="显示行数"&&!Draft.多行模式;
+            if(actualSingleLine)shownValue=1;
+            var bar=new MiniSlider{Minimum=bounds[0],Maximum=bounds[1],Value=shownValue,Step=decimalValue?0.01:1};
+            sliderBars[key]=bar;
+            if(key=="FontOutlineWidth"||key=="透明度滚轮步长"){bar.Minimum=0.01;bar.Value=Convert.ToDouble(prop.GetValue(Draft),CultureInfo.InvariantCulture);}
             var pair=new DockPanel();
             if(followKey!=null){
                 var follow=new CheckBox{
@@ -790,24 +936,28 @@ partial class Strip
                     VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(9,0,0,0)
                 };
                 Fields[followKey]=follow;
-                follow.Click+=delegate{props[followKey].SetValue(Draft,follow.IsChecked==true);Refresh();Preview();};
+                follow.Click+=delegate{
+                    bool on=follow.IsChecked==true;props[followKey].SetValue(Draft,on);
+                    if(followKey=="留白同步调整"&&on)Draft.四周留白=Draft.上留白;
+                    Refresh();Preview();
+                };
                 DockPanel.SetDock(follow,System.Windows.Controls.Dock.Right);pair.Children.Add(follow);
             }
             var suffix=Ui.Label(unit,Ui.FgDim,11.5);
             suffix.Width=36;suffix.TextAlignment=TextAlignment.Right;
             DockPanel.SetDock(suffix,System.Windows.Controls.Dock.Right);pair.Children.Add(suffix);
-            int inputMin=bounds[0],inputMax=bounds[1];
+            double inputMin=bar.Minimum;int inputMax=bounds[1];
             if(key=="行高"){inputMin=1;inputMax=10000;}
             else if(key=="行间距"||key=="字矩"||key=="段矩"){inputMin=-20;inputMax=10000;}
             else if(key=="每行毫秒"){inputMin=0;inputMax=Int32.MaxValue;}
             else if(key=="滚轮间隔"){inputMin=0;inputMax=10000;}
             else if(key=="朗读停顿"){inputMin=0;inputMax=30000;}
-            var number=Number(key,bounds[0],bounds[1],bar,inputMin,inputMax);
+            var number=Number(key,bar.Minimum,bounds[1],bar,inputMin,inputMax,actualSingleLine?(double?)1:null);
             number.Width=60;number.Margin=new Thickness(8,0,0,0);
             DockPanel.SetDock(number,System.Windows.Controls.Dock.Right);pair.Children.Add(number);
             pair.Children.Add(bar);
             bar.ValueChanged+=delegate{((TextBox)number.Child).Text=bar.Value.ToString("0.00",CultureInfo.InvariantCulture);};
-            if(key=="四周留白")bar.DragCompleted+=delegate{ClearBorder();};
+            if(key.EndsWith("留白",StringComparison.Ordinal))bar.DragCompleted+=delegate{ClearBorder();};
             return FieldRow(key,label,pair);
         }
         Grid DecimalSlider(string key,string label,string unit)
@@ -836,14 +986,7 @@ partial class Strip
             };
             input.LostKeyboardFocus+=delegate{input.Text=((double)prop.GetValue(Draft)).ToString("0.00",culture);};
             input.PreviewMouseWheel+=(s,e)=>{if(!input.IsKeyboardFocusWithin)return;setValue((double)prop.GetValue(Draft)+(e.Delta>0?0.01:-0.01),true);input.SelectAll();e.Handled=true;};
-            input.PreviewKeyDown+=(s,e)=>{
-                Key pressed=e.Key==Key.System?e.SystemKey:e.Key;
-                if(pressed==Key.Up||pressed==Key.Down){setValue((double)prop.GetValue(Draft)+(pressed==Key.Up?0.01:-0.01),true);input.SelectAll();e.Handled=true;return;}
-                if(pressed==Key.Enter){ConfirmNumericInput(input,prop);e.Handled=true;return;}
-                if(pressed==Key.Tab){ConfirmNumericInput(input,prop);return;}
-                if((Keyboard.Modifiers&System.Windows.Input.ModifierKeys.Control)!=0)return;
-                if(!IsNumericCharacterKey(pressed,true,false)){ConfirmNumericInput(input,prop);e.Handled=true;}
-            };
+            BindNumericExit(input,delegate{ConfirmNumericInput(input,props[key]);},false);
             Ui.Tip(input,"可手动输入大于滑块上限的数值，最多两位小数");Ui.Tip(bar,"0.00 – 50.00 px；可在数值框手动输入更大值");
             return FieldRow(key,label,pair);
         }
@@ -886,15 +1029,7 @@ partial class Strip
                 setPixels(Draft.FontShadowOffset+Math.Sign(e.Delta)*0.01,true);
                 input.SelectAll();e.Handled=true;
             };
-            input.PreviewKeyDown+=(s,e)=>{
-                Key pressed=e.Key==Key.System?e.SystemKey:e.Key;
-                Action confirm=delegate{input.Text=Draft.FontShadowOffset.ToString("0.00",culture);input.SelectAll();};
-                if(pressed==Key.Up||pressed==Key.Down){setPixels(Draft.FontShadowOffset+(pressed==Key.Up?0.01:-0.01),true);input.SelectAll();e.Handled=true;return;}
-                if(pressed==Key.Enter){confirm();e.Handled=true;return;}
-                if(pressed==Key.Tab){confirm();return;}
-                if((Keyboard.Modifiers&System.Windows.Input.ModifierKeys.Control)!=0)return;
-                if(!IsNumericCharacterKey(pressed,true,false)){confirm();e.Handled=true;}
-            };
+            BindNumericExit(input,delegate{ConfirmNumericInput(input,props[key]);},false);
             var pair=new DockPanel();
             var suffix=Ui.Label("px",Ui.FgDim,11.5);
             suffix.Width=36;suffix.TextAlignment=TextAlignment.Right;
@@ -908,21 +1043,35 @@ partial class Strip
         void ConfirmNumericInput(TextBox input,PropertyDescriptor prop)
         {
             input.Text=Convert.ToDouble(prop.GetValue(Draft),CultureInfo.InvariantCulture).ToString("0.00",CultureInfo.InvariantCulture);
-            input.SelectAll();
+            ExitNumericInput(input);
+        }
+        void ExitNumericInput(TextBox input)
+        {
+            input.Select(input.Text.Length,0);
+            Dialog.Scroll.Focusable=true;
+            Keyboard.Focus(Dialog.Scroll);
+            if(input.IsKeyboardFocusWithin)Keyboard.ClearFocus();
+        }
+        void BindNumericExit(TextBox input,Action confirm,bool negative)
+        {
+            input.PreviewKeyDown+=(s,e)=>{
+                Key pressed=e.Key==Key.System?e.SystemKey:e.Key;
+                if(Keyboard.Modifiers==System.Windows.Input.ModifierKeys.None&&IsNumericCharacterKey(pressed,true,negative))return;
+                confirm();e.Handled=true;
+            };
         }
         static bool IsNumericCharacterKey(Key key,bool allowDecimal,bool allowNegative)
         {
             if((key>=Key.D0&&key<=Key.D9)||(key>=Key.NumPad0&&key<=Key.NumPad9))return true;
-            if(key==Key.Back||key==Key.Delete||key==Key.Left||key==Key.Right||key==Key.Home||key==Key.End)return true;
             if(allowNegative&&(key==Key.OemMinus||key==Key.Subtract))return true;
             if(allowDecimal&&(key==Key.OemPeriod||key==Key.Decimal))return true;
             return false;
         }
-        Border Number(string key,int min,int max,MiniSlider bar,int? manualMin=null,int? manualMax=null)
+        Border Number(string key,double min,int max,MiniSlider bar,double? manualMin=null,int? manualMax=null,double? shownValue=null)
         {
             var prop=props[key];
-            int low=manualMin??min,high=Int32.MaxValue;
-            var input=ReaderPanel.Field(Convert.ToDouble(prop.GetValue(Draft),CultureInfo.InvariantCulture).ToString("0.00",CultureInfo.InvariantCulture),false);
+            double low=manualMin??min;int high=Int32.MaxValue;
+            var input=ReaderPanel.Field((shownValue??Convert.ToDouble(prop.GetValue(Draft),CultureInfo.InvariantCulture)).ToString("0.00",CultureInfo.InvariantCulture),false);
             input.TextAlignment=TextAlignment.Center;
             input.MaxLength=16;
             Fields[key]=input;minimums[key]=low;maximums[key]=high;
@@ -935,35 +1084,25 @@ partial class Strip
                 double current=Convert.ToDouble(prop.GetValue(Draft),CultureInfo.InvariantCulture);
                 if(Math.Abs(current-Convert.ToDouble(stored,CultureInfo.InvariantCulture))<0.0001)return;
                 prop.SetValue(Draft,stored);
-                if(key=="显示行数"){Draft.末行可见像素=0;Draft.阅读高度=0;}
+                if(key=="显示行数"){Draft.多行模式=Draft.显示行数>1;Draft.末行可见像素=0;Draft.阅读高度=0;}
                 if(key=="自动关闭"||key=="自动隐藏"){Preview();return;}
                 MarkBorder(key);Preview();
             };
+            bool hoverAdjust=key.EndsWith("边距",StringComparison.Ordinal);
             input.PreviewMouseWheel+=(s,e)=>{
-                if(!input.IsKeyboardFocusWithin)return;
+                if(!input.IsKeyboardFocusWithin&&!hoverAdjust)return;
                 double current=Convert.ToDouble(prop.GetValue(Draft),CultureInfo.InvariantCulture);
                 double next=Math.Max(low,Math.Min(high,current+(e.Delta>0?1:-1)));
                 input.Text=next.ToString("0.00",CultureInfo.InvariantCulture);
-                input.SelectAll();e.Handled=true;
+                if(input.IsKeyboardFocusWithin)input.SelectAll();
+                e.Handled=true;
             };
-            input.PreviewKeyDown+=(s,e)=>{
-                Key pressed=e.Key==Key.System?e.SystemKey:e.Key;
-                if(pressed==Key.Up||pressed==Key.Down){
-                    double current=Convert.ToDouble(prop.GetValue(Draft),CultureInfo.InvariantCulture);
-                    double next=Math.Max(low,Math.Min(high,current+(pressed==Key.Up?1:-1)));
-                    input.Text=next.ToString("0.00",CultureInfo.InvariantCulture);
-                    input.SelectAll();e.Handled=true;return;
-                }
-                if(pressed==Key.Enter){ConfirmNumericInput(input,prop);e.Handled=true;return;}
-                if(pressed==Key.Tab){ConfirmNumericInput(input,prop);return;}
-                if((Keyboard.Modifiers&System.Windows.Input.ModifierKeys.Control)!=0)return;
-                if(!IsNumericCharacterKey(pressed,true,low<0)){ConfirmNumericInput(input,prop);e.Handled=true;}
-            };
+            BindNumericExit(input,delegate{ConfirmNumericInput(input,props[key]);},low<0);
             input.LostKeyboardFocus+=delegate{
                 input.Text=Convert.ToDouble(prop.GetValue(Draft),CultureInfo.InvariantCulture).ToString("0.00",CultureInfo.InvariantCulture);
-                if(key=="四周留白"||key.EndsWith("边距"))ClearBorder();
+                if(key.EndsWith("留白",StringComparison.Ordinal)||key.EndsWith("边距"))ClearBorder();
             };
-            Ui.Tip(input,"默认显示两位小数；滑块范围 "+min+" – "+max+"，输入框可手动输入更大数值");
+            Ui.Tip(input,hoverAdjust?"鼠标悬停时滚轮每次调整 1 px；也可直接输入更大数值":"默认显示两位小数；输入框可手动输入更大数值");
             return ReaderPanel.Well(input);
         }
         void CommitNumbers()
@@ -998,11 +1137,14 @@ partial class Strip
 
         Grid KeyRow(string key,bool allowModifiers=true,string label=null)
         {
-            KeyCap cap=null;
-            cap=new KeyCap(delegate{cap.Focus();}){Focusable=true,Margin=new Thickness(0,0,10,0)};
+            KeyCap cap=null;bool recording=false;
+            Action begin=delegate{
+                recording=true;cap.SetCapturing(true);
+                if(!cap.IsKeyboardFocused)cap.Focus();
+            };
+            cap=new KeyCap(begin){Focusable=true,Margin=new Thickness(0,0,10,0)};
             Fields[key]=cap;
             var prop=props[key];
-            bool recording=false;
             Action refresh=delegate{
                 object value=prop.GetValue(Draft);
                 string text=prop.Converter.ConvertToInvariantString(value);
@@ -1011,7 +1153,7 @@ partial class Strip
                 cap.SetText(unset?"未设置":text);
             };
             refresh();
-            cap.GotKeyboardFocus+=delegate{recording=true;cap.SetCapturing(true);};
+            cap.GotKeyboardFocus+=delegate{if(!recording)begin();};
             cap.LostKeyboardFocus+=delegate{recording=false;cap.SetCapturing(false);};
             cap.PreviewKeyDown+=(s,e)=>{
                 if(!recording)return;
@@ -1090,11 +1232,7 @@ partial class Strip
                 if(!syncing&&double.TryParse(input.Text.Trim(),NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out px)&&px>=bar.Minimum&&px<=bar.Maximum)resize(px);
             };
             input.LostKeyboardFocus+=delegate{syncSize();};
-            input.PreviewKeyDown+=(s,e)=>{
-                if(e.Key==Key.Up||e.Key==Key.Down)resize(Math.Max(bar.Minimum,Math.Min(bar.Maximum,bar.Value+(e.Key==Key.Up?0.1:-0.1))));
-                else if(e.Key!=Key.Enter)return;
-                syncSize();input.SelectAll();e.Handled=true;
-            };
+            BindNumericExit(input,delegate{syncSize();ExitNumericInput(input);},false);
             Action refresh=delegate{
                 var f=Draft.字体;
                 Draft.字体点数=f.SizeInPoints;

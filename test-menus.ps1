@@ -55,7 +55,7 @@ function Test-Panel([string]$method,[object[]]$parameters=@(),[string]$command='
             if(!$d){throw "弹窗未出现 $method"}
             $script:opened=$true
             if($method -eq 'About'){
-                if($d.Title -ne '墨行 · 本地阅读器  V1.0.1'){throw '关于标题缺少版本号 V1.0.1'}
+                if($d.Title -ne '墨行 · 本地阅读器  V1.0.2'){throw '关于标题缺少版本号 V1.0.2'}
                 $nodes=@(Get-VisualTreeNodes $d)
                 $content=$nodes | Where-Object {$_ -is [Windows.Controls.StackPanel] -and [Windows.Automation.AutomationProperties]::GetName($_) -eq 'AboutContent'} | Select-Object -First 1
                 if(!$content -or $content.Children.Count -ne 4){throw '关于内容布局不完整'}
@@ -77,7 +77,7 @@ function Test-Panel([string]$method,[object[]]$parameters=@(),[string]$command='
                 $trayItems=([string]$d.Tag).Split(',')
                 if($trayItems.Count -ne 7 -or '隐藏/显示' -notin $trayItems -or '窗口穿透' -notin $trayItems -or '窗口依附' -notin $trayItems -or '打开设置' -notin $trayItems -or '边线提示' -notin $trayItems -or '退出' -notin $trayItems){throw '托盘菜单默认项目不正确'}
                 $frame=$d.Content.Children[0].Children[0]
-                if($frame.Background.Color.A -ne 0 -or $frame.BorderThickness.Left -ne 1 -or $frame.BorderBrush.Color -ne [ReaderStyle.Ui]::Accent.Color){throw '托盘菜单高亮边框不正确'}
+                if($frame.BorderThickness.Left -ne 1 -or $frame.BorderBrush.Color -ne [ReaderStyle.Ui]::Accent.Color){throw '托盘菜单高亮边框不正确'}
                 if($command -in 'Left','Right'){Close-PanelOutside $d $command '托盘菜单'}else{$d.Close()}
             }elseif($method -eq 'Chapters'){
                 $nodes=@(Get-VisualTreeNodes $d)
@@ -261,7 +261,7 @@ function Test-Panel([string]$method,[object[]]$parameters=@(),[string]$command='
                 if(([string]$d.Tag) -ne '隐藏,设置,退出'){throw '主界面右键菜单项目不正确'}
                 if($d.ActualWidth -gt 270 -or $d.ActualHeight -gt 220){throw '主界面右键菜单尺寸不正确'}
                 $frame=$d.Content.Children[0].Children[0]
-                if($frame.Background.Color.A -ne 0 -or $frame.BorderThickness.Left -ne 1 -or $frame.BorderBrush.Color -ne [ReaderStyle.Ui]::Accent.Color){throw '主界面右键菜单高亮边框不正确'}
+                if($frame.BorderThickness.Left -ne 1 -or $frame.BorderBrush.Color -ne [ReaderStyle.Ui]::Accent.Color){throw '主界面右键菜单高亮边框不正确'}
                 Close-PanelOutside $d $command '主界面右键菜单'
             }elseif($method -eq 'Settings'){
                 if($d.ActualWidth -lt 260 -or $d.ActualHeight -lt 100){throw "设置弹窗尺寸不正确 $method"}

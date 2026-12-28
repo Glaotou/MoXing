@@ -102,7 +102,7 @@ Width=(int)(N("logicalWidth",525)*1.2);Font=new Font("微软雅黑",N("logicalFo
  base.WndProc(ref m);}
  void Save(){
  if(book!=null){book.SetAttributeValue("p",pos);book.SetAttributeValue("pixel",Math.Round(pixelOffset,3).ToString(System.Globalization.CultureInfo.InvariantCulture));}
- db.SetAttributeValue("logicalWidth",(int)Math.Round(ContentWidth/1.2));db.SetAttributeValue("x",Left+margin+padLeft);db.SetAttributeValue("y",Top+margin+padTop);db.SetAttributeValue("logicalFont",(int)Math.Round(Font.Size/1.2));
+ db.SetAttributeValue("logicalWidth",(int)Math.Round(ContentWidth/1.2));db.SetAttributeValue("x",Left+marginLeft+padLeft);db.SetAttributeValue("y",Top+marginTop+padTop);db.SetAttributeValue("logicalFont",(int)Math.Round(Font.Size/1.2));
  db.SetAttributeValue("bg",BackColor.ToArgb());db.SetAttributeValue("fg",ForeColor.ToArgb());db.SetAttributeValue("top",TopMost?1:0);
  try{Directory.CreateDirectory(Path.GetDirectoryName(data));string tmp=data+".tmp";db.Save(tmp);
  try{if(File.Exists(data))File.Replace(tmp,data,null);else File.Move(tmp,data);}

@@ -82,6 +82,8 @@ public class Preferences{
  [Category("排版")]public double 下划线距离{get;set;}
  [Category("排版")]public double 下划线不透明度{get;set;}
  [Category("排版")]public bool 下划线跟随文字透明度{get;set;}
+ [Category("排版")]public bool FontOutlineFollowText{get;set;}
+ [Category("排版")]public bool FontShadowFollowText{get;set;}
  [Category("排版")]public double 下划线间隔{get;set;}
  [Category("排版")]public bool 显示页眉{get;set;}
  [Category("排版")]public bool 显示页脚{get;set;}
@@ -107,11 +109,15 @@ public class Preferences{
  [Browsable(false)]public int 阅读高度{get;set;}
  [Category("样式")]public double 文字不透明度{get;set;}
  [Category("样式")]public double 不透明度{get;set;}
+ [Category("样式")]public bool 背景跟随文字透明度{get;set;}
  [Category("样式")]public double 圆角半径{get;set;}
  [Category("样式")]public bool 显示进度条{get;set;}
+ [Category("样式")]public string 进度条位置{get;set;}
+ [Category("样式")]public string 进度条方向{get;set;}
  [Category("样式")]public double 进度条高度{get;set;}
  [Category("样式")]public Color 进度条颜色{get;set;}
  [Category("样式")]public double 进度条不透明度{get;set;}
+ [Category("样式")]public bool 进度条跟随文字透明度{get;set;}
  [Category("样式")]public bool 阅读边框{get;set;}
  [Category("样式")]public double 阅读边框高度{get;set;}
  [Category("样式")]public Color 阅读边框颜色{get;set;}
@@ -127,6 +133,8 @@ public class Preferences{
  [Browsable(false)]public bool 显示行号{get;set;}
  [Category("排版")]public int 首行缩进{get;set;}
  [Category("通用")]public bool 自动换行{get;set;}
+ [Category("通用")]public bool 不留空行{get;set;}
+ [Category("翻页与计时")]public double 透明度滚轮步长{get;set;}
  [Browsable(false)]public bool 自动下一页{get;set;}
  [Category("通用")]public bool 鼠标移出隐藏正文{get;set;}
  [Category("通用")]public string 鼠标移入按键{get;set;}
@@ -142,6 +150,7 @@ public class Preferences{
  [Category("翻页与计时"),Description("毫秒；0 关闭滚轮节流")]public int 滚轮间隔{get;set;}
  [Category("翻页与计时")]public Color 擦除线颜色{get;set;}
  [Category("翻页与计时")]public int 擦除线不透明度{get;set;}
+ [Category("翻页与计时")]public bool 擦除线跟随文字透明度{get;set;}
  [Category("翻页与计时")]public int 自动隐藏{get;set;}
  [Category("翻页与计时")]public TimeUnit 隐藏单位{get;set;}
  [Category("翻页与计时")]public int 自动关闭{get;set;}
@@ -156,6 +165,11 @@ public class Preferences{
  [Browsable(false)]public int 变色频率{get;set;}
  [Browsable(false)]public int 边线版本{get;set;}
  [Category("通用"),Description("界面四周完全透明、仅保留鼠标感应的留白像素")]public double 四周留白{get;set;}
+ [Category("通用")]public bool 留白同步调整{get;set;}
+ [Category("通用")]public double 上留白{get;set;}
+ [Category("通用")]public double 下留白{get;set;}
+ [Category("通用")]public double 左留白{get;set;}
+ [Category("通用")]public double 右留白{get;set;}
  [Category("阅读键")]public Keys 上一步{get;set;}
  [Category("阅读键")]public Keys 下一步{get;set;}
  [Category("阅读键")]public Keys 上一章{get;set;}
@@ -201,8 +215,12 @@ public class Preferences{
  [Category("高级功能")]public bool 托盘菜单边线提示{get;set;}
  [Category("高级功能")]public bool 托盘菜单退出{get;set;}
  [Browsable(false)]public int 托盘菜单版本{get;set;}
+ [Browsable(false)]public string 折叠面板状态{get;set;}
  [Category("高级功能"),Description("可选 HTTP 代理地址，含端口")]public string 网页代理{get;set;}
  public Preferences(){
+  折叠面板状态="";
+  留白同步调整=true;上留白=下留白=左留白=右留白=16;
+  进度条位置="下";进度条方向="从左到右";透明度滚轮步长=5;
  CustomTemplate1=CustomTemplate2=CustomTemplate3=CustomTemplate4="";CustomTemplateName1=CustomTemplateName2=CustomTemplateName3=CustomTemplateName4="";快捷命令="";快捷键版本=true;MouseRevealButton="Middle";跟随系统主题=true;日间模式=true;朗读语音="";朗读音量=100;朗读音调=0;朗读停顿=0;
  ResetTrayMenuDefaults(this);
  FontOutlineWidth=1;FontOutlineOpacity=65;FontOutlineColor=Color.Black;FontShadowOffset=2;FontShadowOpacity=45;FontShadowColor=Color.Black;
@@ -227,9 +245,9 @@ partial class Strip{
  Point mouseLastPosition;
  bool mousePositionKnown;
  const int MouseMoveThreshold=4;
- int margin,padTop,padBottom,padLeft,padRight;
+ int marginTop,marginBottom,marginLeft,marginRight,padTop,padBottom,padLeft,padRight;
  Rectangle? pendingBounds;
- int ContentWidth{get{int windowWidth=pendingBounds.HasValue?pendingBounds.Value.Width:Width;return Math.Max(1,windowWidth-2*Math.Max(0,margin)-padLeft-padRight);}}
+ int ContentWidth{get{int windowWidth=pendingBounds.HasValue?pendingBounds.Value.Width:Width;return Math.Max(1,windowWidth-Math.Max(0,marginLeft)-Math.Max(0,marginRight)-padLeft-padRight);}}
  string conflicts="";
  bool hotkeysSuspended;
  readonly Dictionary<int,string> hotkeyCommands=new Dictionary<int,string>();
@@ -253,11 +271,19 @@ partial class Strip{
   bool MouseRevealAllowed(Keys pressed=Keys.None){
   if(opt==null||opt.鼠标移入按键=="None")return true;
   if(opt.鼠标移入按键=="MouseButton"){
-  int keyCode; if(Int32.TryParse(opt.MouseRevealButton,out keyCode))return keyCode>0&&keyCode<256&&(GetAsyncKeyState(keyCode)&0x8000)!=0;
-  MouseButtons button=opt.MouseRevealButton=="Left"?MouseButtons.Left:opt.MouseRevealButton=="Right"?MouseButtons.Right:opt.MouseRevealButton=="XButton1"?MouseButtons.XButton1:opt.MouseRevealButton=="XButton2"?MouseButtons.XButton2:MouseButtons.Middle;
-  return (Control.MouseButtons&button)==button;
+  int keyCode; if(!Int32.TryParse(opt.MouseRevealButton,out keyCode)){
+   string name=opt.MouseRevealButton??"";
+   keyCode=name=="Left"?1:name=="Right"?2:name=="Middle"?4:name=="XButton1"?5:name=="XButton2"?6:0;
   }
-  return RevealKeyMatches(opt.鼠标移入按键,Control.ModifierKeys,pressed);
+  // Read hardware state directly so reveal still works while the taskbar, rather
+  // than this window, owns the foreground keyboard/mouse input queue.
+  return keyCode>0&&keyCode<256&&(GetAsyncKeyState(keyCode)&0x8000)!=0;
+  }
+  Keys modifiers=Keys.None;
+  if((GetAsyncKeyState(0x11)&0x8000)!=0)modifiers|=Keys.Control;
+  if((GetAsyncKeyState(0x10)&0x8000)!=0)modifiers|=Keys.Shift;
+  if((GetAsyncKeyState(0x12)&0x8000)!=0)modifiers|=Keys.Alt;
+  return RevealKeyMatches(opt.鼠标移入按键,modifiers,pressed);
   }
   [DllImport("user32.dll")]static extern short GetAsyncKeyState(int key);
  bool TrackMouseMovement(Point position){
@@ -302,10 +328,13 @@ partial class Strip{
  NormalizeNewOptions(opt);
   EnsureConfiguredFont(opt);
  opt.显示行号=false;opt.首行缩进=Math.Max(0,Math.Min(5,opt.首行缩进));
- margin=(int)Math.Round(Math.Max(0,Math.Min(100,opt.四周留白)));
+ marginTop=(int)Math.Round(Math.Max(0,Math.Min(100,opt.上留白)));
+ marginBottom=(int)Math.Round(Math.Max(0,Math.Min(100,opt.下留白)));
+ marginLeft=(int)Math.Round(Math.Max(0,Math.Min(100,opt.左留白)));
+ marginRight=(int)Math.Round(Math.Max(0,Math.Min(100,opt.右留白)));
  padTop=(int)Math.Round(Math.Max(0,Math.Min(200,opt.上边距)));padBottom=(int)Math.Round(Math.Max(0,Math.Min(200,opt.下边距)));
  padLeft=(int)Math.Round(Math.Max(0,Math.Min(200,opt.左边距)));padRight=(int)Math.Round(Math.Max(0,Math.Min(200,opt.右边距)));
- if(StartPosition==FormStartPosition.Manual){Left-=margin+padLeft;Top-=margin+padTop;}
+ if(StartPosition==FormStartPosition.Manual){Left-=marginLeft+padLeft;Top-=marginTop+padTop;}
  tray=new NotifyIcon{Icon=SystemIcons.Application,Text="墨行 · 双击恢复，右键设置"};
  tray.MouseUp+=(s,e)=>{if(e.Button==MouseButtons.Right)ShowTrayMenu();};
  tray.MouseDoubleClick+=(s,e)=>{if(e.Button==MouseButtons.Left)RestoreReader();};
@@ -515,15 +544,25 @@ partial class Strip{
  if(previous!=null&&!ReferenceEquals(previous,next)&&!ReferenceEquals(previous,SystemIcons.Application))try{previous.Dispose();}catch{}
  appliedIcon=ownsNext?next:null;
  }
- int newMargin=(int)Math.Round(Math.Max(0,Math.Min(100,opt.四周留白)));
+ if(opt.留白同步调整)opt.上留白=opt.下留白=opt.左留白=opt.右留白=opt.四周留白;
+ else opt.四周留白=opt.上留白;
+ int newMarginTop=(int)Math.Round(Math.Max(0,Math.Min(100,opt.上留白)));
+ int newMarginBottom=(int)Math.Round(Math.Max(0,Math.Min(100,opt.下留白)));
+ int newMarginLeft=(int)Math.Round(Math.Max(0,Math.Min(100,opt.左留白)));
+ int newMarginRight=(int)Math.Round(Math.Max(0,Math.Min(100,opt.右留白)));
  int newTop=(int)Math.Round(Math.Max(0,Math.Min(200,opt.上边距))),newBottom=(int)Math.Round(Math.Max(0,Math.Min(200,opt.下边距)));
  int newLeft=(int)Math.Round(Math.Max(0,Math.Min(200,opt.左边距))),newRight=(int)Math.Round(Math.Max(0,Math.Min(200,opt.右边距)));
- int deltaLeft=newMargin+newLeft-margin-padLeft,deltaTop=newMargin+newTop-margin-padTop;
- Point targetLocation=new Point(Left-deltaLeft,Top-deltaTop);
- margin=newMargin;padTop=newTop;padLeft=newLeft;padRight=newRight;
+ // Include any space reserved by a side progress bar when keeping the text origin fixed.
+ int oldOuterLeft=marginLeft+padLeft,oldOuterTop=marginTop+padTop;
+ marginTop=newMarginTop;marginBottom=newMarginBottom;marginLeft=newMarginLeft;marginRight=newMarginRight;
+ padTop=newTop;padLeft=newLeft;padRight=newRight;
  UpdateBottomPadding(newBottom);
+ ReserveProgressPadding(newTop,newLeft,newRight);
+ int deltaLeft=newMarginLeft+padLeft-oldOuterLeft,deltaTop=newMarginTop+padTop-oldOuterTop;
+ Point targetLocation=new Point(Left-deltaLeft,Top-deltaTop);
  BackColor=opt.背景色;ForeColor=opt.文字色;Font=opt.字体;
- int targetWidth=(int)Math.Round(opt.宽度*1.2)+padLeft+padRight+margin*2;
+ int targetWidth=(int)Math.Round(opt.宽度*1.2)+padLeft+padRight+marginLeft+marginRight;
+ ResetHistoryIfLayoutChanged(Math.Max(1,targetWidth-padLeft-padRight-marginLeft-marginRight));
  if(!Visible)Width=targetWidth;
  timer.Interval=Math.Max(1,opt.每行毫秒);
  if(editing||!opt.鼠标移出隐藏正文)mouseAwayHidden=false;

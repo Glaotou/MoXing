@@ -43,6 +43,7 @@ partial class Strip {
  [DllImport("user32.dll",SetLastError=true)]static extern bool UpdateLayeredWindow(IntPtr window,IntPtr dest,ref Point at,ref Size size,IntPtr source,ref Point origin,int key,ref uint blend,int flags);
  protected override CreateParams CreateParams{get{var c=base.CreateParams;c.ExStyle|=0x80000;return c;}}
  static M.SolidColorBrush Ink(Color c,double alpha){alpha=Math.Max(0,Math.Min(100,alpha));return new M.SolidColorBrush(M.Color.FromArgb((byte)Math.Round(alpha*2.55),c.R,c.G,c.B));}
+ double OpacityValue(bool followsText,double independent){return Math.Max(0,Math.Min(100,followsText?opt.文字不透明度:independent));}
  M.FontFamily renderFontFamily;string renderFontKey;
  M.FontFamily RenderFamily()
  {
@@ -83,18 +84,29 @@ partial class Strip {
   }
   return Math.Max(0,width);
  }
- int Fit(int start,int limit){
+ int Fit(int start,int limit){return FitText(body,start,limit);}
+ int FitText(string text,int start,int limit){
  if(limit<=start)return start;
- int hi=Math.Min(limit-start,ContentWidth),lo=0;
- var part=body.Substring(start,hi);
+ int chars=Math.Max(1,Math.Min(limit-start,ContentWidth));
+ if(start+chars<limit&&char.IsHighSurrogate(text[start+chars-1]))chars++;
+ var part=text.Substring(start,chars);
  var offsets=StringInfo.ParseCombiningCharacters(part);
- hi=offsets.Length;
- if(LineWidth(part)<=ContentWidth-10-Gutter)lo=hi;
- while(lo<hi){int mid=(hi+lo+1)/2;int n=mid==offsets.Length?part.Length:offsets[mid];
- if(LineWidth(part.Substring(0,n))<=ContentWidth-10-Gutter)lo=mid;else hi=mid-1;}
+ int units=offsets.Length,lo=0,probe=Math.Min(units,8),high=units,available=Math.Max(0,ContentWidth-10-Gutter);
+ Func<int,bool> fits=delegate(int count){
+  int length=count==units?part.Length:offsets[count];
+  return LineWidth(part.Substring(0,length))<=available;
+ };
+ // Most rows contain only a few dozen glyphs. Exponential probing avoids
+ // shaping hundreds of unnecessary characters on every backward-page lookup.
+ while(probe<units&&fits(probe)){lo=probe;probe=Math.Min(units,probe*2);}
+ if(fits(probe))lo=probe;
+ else{
+  high=probe-1;
+  while(lo<high){int mid=(lo+high+1)/2;if(fits(mid))lo=mid;else high=mid-1;}
+ }
  lo=Math.Max(1,lo);
  int stop=start+(lo==offsets.Length?part.Length:offsets[lo]);
- if(stop<limit&&lo>1&&"，。；：！？、）》】”’…,.!?".IndexOf(body[stop])>=0)stop=start+offsets[lo-1];
+ if(stop<limit&&lo>1&&"，。；：！？、）》】”’…,.!?".IndexOf(text[stop])>=0)stop=start+offsets[lo-1];
  return stop;}
  bool PieceHighlighted(string s,int start,int length)
  {
@@ -108,7 +120,7 @@ partial class Strip {
  {
   if(opt.FontShadow)
   {
-   M.Brush shadow=Ink(opt.FontShadowColor,Math.Max(0,Math.Min(100,opt.FontShadowOpacity)));
+   M.Brush shadow=Ink(opt.FontShadowColor,OpacityValue(opt.FontShadowFollowText,opt.FontShadowOpacity));
    double px=x+opt.FontShadowOffset,py=y+opt.FontShadowOffset;
    for(int i=0;i<offsets.Length;i++)
    {
@@ -119,8 +131,8 @@ partial class Strip {
   }
   if(opt.FontOutline)
   {
-   M.Brush penBrush=Ink(opt.FontOutlineColor,Math.Max(0,Math.Min(100,opt.FontOutlineOpacity)));
-   M.Pen pen=new M.Pen(penBrush,Math.Max(1,Math.Min(8,opt.FontOutlineWidth)));
+   M.Brush penBrush=Ink(opt.FontOutlineColor,OpacityValue(opt.FontOutlineFollowText,opt.FontOutlineOpacity));
+   M.Pen pen=new M.Pen(penBrush,Math.Max(0.01,Math.Min(8,opt.FontOutlineWidth)));
    double px=x;
    for(int i=0;i<offsets.Length;i++)
    {
@@ -150,7 +162,7 @@ partial class Strip {
  bool HasUnderline{get{return !String.IsNullOrEmpty(opt.下划线样式)&&opt.下划线样式!="无";}}
  double UnderlineThickness{get{return Math.Max(1,Math.Min(1000,opt.下划线高度));}}
  double UnderlineDistance{get{return Math.Max(0,Math.Min(10000,opt.下划线距离));}}
- double UnderlineAlpha{get{return Math.Max(0,Math.Min(100,opt.下划线跟随文字透明度?opt.文字不透明度:opt.下划线不透明度));}}
+ double UnderlineAlpha{get{return OpacityValue(opt.下划线跟随文字透明度,opt.下划线不透明度);}}
  double UnderlineGap{get{return Math.Max(0,Math.Min(1000,opt.下划线间隔));}}
  // 高度只控制线宽，波浪振幅与波长不再随“下划线高度”变化。
  double WaveAmplitude{get{return 2;}}
@@ -164,13 +176,33 @@ partial class Strip {
  void UpdateBottomPadding(int requested){
   padBottom=requested;
   underlineSpace=underlineFooterGap=0;
-  if(!HasUnderline)return;
-  underlineSpace=(int)Math.Ceiling(UnderlineDistance+UnderlineDepth);
-  int corner=(int)Math.Ceiling(Math.Max(0,Math.Min(40,opt.圆角半径)-Math.Min(padLeft,padRight)-5));
-  int progress=opt.显示进度条&&opt.进度条不透明度>0?(int)Math.Ceiling(Math.Min(200,opt.进度条高度))+2:0;
-  // 有页脚时，正文下划线在页脚上方，页脚自己的下划线仍使用下边距。
-  if(HasFooterContent)underlineFooterGap=underlineSpace+corner;
-  padBottom=underlineFooterGap+Math.Max(requested,underlineSpace+Math.Max(corner,progress));
+  int corner=0;
+  if(HasUnderline){
+   underlineSpace=(int)Math.Ceiling(UnderlineDistance+UnderlineDepth);
+   corner=(int)Math.Ceiling(Math.Max(0,Math.Min(40,opt.圆角半径)-Math.Min(padLeft,padRight)-5));
+   // 有页脚时，正文下划线在页脚上方，页脚自己的下划线仍使用下边距。
+   if(HasFooterContent)underlineFooterGap=underlineSpace+corner;
+  }
+  int progress=ProgressLayoutExtent();
+  if(opt.进度条位置!="下")progress=0;
+  int required=Math.Max(requested,progress);
+  if(HasUnderline){
+   int underlineNeed=underlineSpace+(progress>0?Math.Max(corner,progress):corner);
+   required=Math.Max(requested,underlineNeed);
+  }
+  padBottom=underlineFooterGap+required;
+ }
+ int ProgressLayoutExtent(){
+  if(!opt.显示进度条||OpacityValue(opt.进度条跟随文字透明度,opt.进度条不透明度)<=0)return 0;
+  // 与绘制时的粗细上限一致，额外留出 4 px，进度条不会压住正文或页眉页脚。
+  return (int)Math.Ceiling(Math.Max(1,Math.Min(200,opt.进度条高度)))+4;
+ }
+ void ReserveProgressPadding(int requestedTop,int requestedLeft,int requestedRight){
+  int extent=ProgressLayoutExtent();
+  if(extent<=0)return;
+  if(opt.进度条位置=="上")padTop=Math.Max(requestedTop,extent);
+  else if(opt.进度条位置=="左")padLeft=Math.Max(requestedLeft,extent);
+  else if(opt.进度条位置=="右")padRight=Math.Max(requestedRight,extent);
  }
  void DrawUnderline(M.DrawingContext d,double x,double y,M.FormattedText measure,double width,double bottom=Double.PositiveInfinity)
  {
@@ -251,11 +283,11 @@ partial class Strip {
   else{
    if(opt.FontShadow){
     var shadow=TypeLine(s);
-    shadow.SetForegroundBrush(Ink(opt.FontShadowColor,Math.Max(0,Math.Min(100,opt.FontShadowOpacity))));
+    shadow.SetForegroundBrush(Ink(opt.FontShadowColor,OpacityValue(opt.FontShadowFollowText,opt.FontShadowOpacity)));
     double offset=opt.FontShadowOffset;
     d.DrawText(shadow,new W.Point(x+offset,y+offset));
    }
-   if(opt.FontOutline){var outline=t.BuildGeometry(new W.Point(x,y));d.DrawGeometry(null,new M.Pen(Ink(opt.FontOutlineColor,Math.Max(0,Math.Min(100,opt.FontOutlineOpacity))),Math.Max(1,Math.Min(8,opt.FontOutlineWidth))),outline);}
+   if(opt.FontOutline){var outline=t.BuildGeometry(new W.Point(x,y));d.DrawGeometry(null,new M.Pen(Ink(opt.FontOutlineColor,OpacityValue(opt.FontOutlineFollowText,opt.FontOutlineOpacity)),Math.Max(0.01,Math.Min(8,opt.FontOutlineWidth))),outline);}
   }
   if(cut)d.Pop();
   d.PushClip(new M.RectangleGeometry(textClip));
@@ -266,7 +298,7 @@ partial class Strip {
  }
  int pageCacheVersion=-1,pageCacheBodyLength,pageCacheHeight,pageCacheWidth,pageCacheFontSize;
  double pageCacheStep,pageCacheGap,pageCacheCharGap;
- string pageCacheFont="";bool pageCacheWrap;int pageCacheIndent,cachedTotalPages=1,cachedCurrentPage=1;
+ string pageCacheFont="";bool pageCacheWrap,pageCacheContinuous;int pageCacheIndent,cachedTotalPages=1,cachedCurrentPage=1;
  readonly System.Collections.Generic.List<int> pageStarts=new System.Collections.Generic.List<int>();
  int pageLayoutGeneration;double cachedRowsPerChar=0.000001;
  void UpdateCurrentPage(){cachedCurrentPage=body.Length==0?1:Math.Max(1,Math.Min(cachedTotalPages,1+(int)Math.Floor((double)cachedTotalPages*Math.Max(0,Math.Min(pos,body.Length))/body.Length)));}
@@ -282,7 +314,7 @@ partial class Strip {
  {
   int fontSize=(int)Math.Round(Font.SizeInPoints*100);
   string fontKey=Font.Name+"|"+(Font.Bold?"B":"")+(Font.Italic?"I":"")+"|"+(opt.字体文件??"");
-  if(pageCacheVersion==bodyVersion&&pageCacheBodyLength==body.Length&&pageCacheHeight==BodyTextHeight&&pageCacheStep==Step&&pageCacheGap==opt.段矩&&pageCacheCharGap==opt.字矩&&pageCacheWidth==ContentWidth&&pageCacheFont==fontKey&&pageCacheFontSize==fontSize&&pageCacheWrap==opt.自动换行&&pageCacheIndent==opt.首行缩进){UpdateCurrentPage();return;}
+  if(pageCacheVersion==bodyVersion&&pageCacheBodyLength==body.Length&&pageCacheHeight==BodyTextHeight&&pageCacheStep==Step&&pageCacheGap==opt.段矩&&pageCacheCharGap==opt.字矩&&pageCacheWidth==ContentWidth&&pageCacheFont==fontKey&&pageCacheFontSize==fontSize&&pageCacheContinuous==opt.不留空行&&pageCacheWrap==opt.自动换行&&pageCacheIndent==opt.首行缩进){UpdateCurrentPage();return;}
   double em=Math.Max(1,Font.SizeInPoints*96/72),effective=Math.Max(1,em+opt.字矩);
   double capacity=Math.Max(1,(ContentWidth-10-Gutter)/effective);
   double averageUnits=1;int samples=0;double sampledUnits=0;int stride=Math.Max(1,body.Length/4096);
@@ -290,13 +322,13 @@ partial class Strip {
   if(samples>0)averageUnits=Math.Max(0.25,sampledUnits/samples);
   long sampleChars=0;double sampleRows=0;int paragraphCount=Math.Max(1,starts.Count),paragraphStride=Math.Max(1,paragraphCount/256);
   for(int si=0;si<starts.Count;si+=paragraphStride){int start=starts[si],limit=si+1<starts.Count?starts[si+1]-1:body.Length,length=Math.Max(0,limit-start);sampleChars+=length;sampleRows+=Math.Max(1,Math.Ceiling(length*averageUnits/capacity));}
-  double rowsPerChar=sampleChars>0?sampleRows/sampleChars:Math.Max(0.000001,averageUnits/capacity);cachedRowsPerChar=rowsPerChar;
+  double rowsPerChar=sampleChars>0?sampleRows/sampleChars:Math.Max(0.000001,averageUnits/capacity);if(opt.不留空行){rowsPerChar=Math.Max(0.000001,averageUnits/capacity);paragraphCount=1;}cachedRowsPerChar=rowsPerChar;
   double totalRows=Math.Max(1,Math.Ceiling(body.Length*rowsPerChar));int viewport=BodyTextHeight;
   if(ParagraphAdvance==Step)cachedTotalPages=Math.Max(1,(int)Math.Ceiling(totalRows/Math.Max(1,viewport/Step)));
   else cachedTotalPages=Math.Max(1,(int)Math.Ceiling((totalRows*Step+Math.Max(0,paragraphCount-1)*(ParagraphAdvance-Step))/Math.Max(Step,viewport-Step*0.5)));
   pageLayoutGeneration++;
   UpdateCurrentPage();
-  pageCacheVersion=bodyVersion;pageCacheBodyLength=body.Length;pageCacheHeight=BodyTextHeight;pageCacheStep=Step;pageCacheGap=opt.段矩;pageCacheCharGap=opt.字矩;pageCacheWidth=ContentWidth;pageCacheFont=fontKey;pageCacheFontSize=fontSize;pageCacheWrap=opt.自动换行;pageCacheIndent=opt.首行缩进;
+  pageCacheVersion=bodyVersion;pageCacheBodyLength=body.Length;pageCacheHeight=BodyTextHeight;pageCacheStep=Step;pageCacheGap=opt.段矩;pageCacheCharGap=opt.字矩;pageCacheWidth=ContentWidth;pageCacheFont=fontKey;pageCacheFontSize=fontSize;pageCacheWrap=opt.自动换行;pageCacheContinuous=opt.不留空行;pageCacheIndent=opt.首行缩进;
  }
  void BuildPageStarts(int start,int end,System.Collections.Generic.List<int> output)
  {
@@ -384,11 +416,11 @@ partial class Strip {
   if(opt.FontShadow){
    M.FormattedText shadow=ChromeText(value,encodedStyle);
    if(shadow.Width>textW){shadow.MaxTextWidth=Math.Max(8,textW);shadow.MaxLineCount=1;shadow.Trimming=W.TextTrimming.CharacterEllipsis;}
-   shadow.SetForegroundBrush(Ink(opt.FontShadowColor,Math.Max(0,Math.Min(100,opt.FontShadowOpacity))));
+   shadow.SetForegroundBrush(Ink(opt.FontShadowColor,OpacityValue(opt.FontShadowFollowText,opt.FontShadowOpacity)));
    d.DrawText(shadow,new W.Point(at.X+opt.FontShadowOffset,at.Y+opt.FontShadowOffset));
   }
   if(opt.FontOutline){
-   M.Pen pen=new M.Pen(Ink(opt.FontOutlineColor,Math.Max(0,Math.Min(100,opt.FontOutlineOpacity))),Math.Max(1,Math.Min(8,opt.FontOutlineWidth)));
+   M.Pen pen=new M.Pen(Ink(opt.FontOutlineColor,OpacityValue(opt.FontOutlineFollowText,opt.FontOutlineOpacity)),Math.Max(0.01,Math.Min(8,opt.FontOutlineWidth)));
    d.DrawGeometry(null,pen,t.BuildGeometry(at));
   }
   d.DrawText(t,at);
@@ -427,27 +459,29 @@ partial class Strip {
  // without introducing a black premultiplied edge around the panel.
  var clear=new M.SolidColorBrush(M.Color.FromArgb(1,255,255,255));
  if(!hidden)d.DrawRectangle(clear,null,new W.Rect(0,0,w,h));
- int m=Math.Max(0,margin),panelW=Math.Max(1,w-m*2),panelH=Math.Max(1,h-m*2);
+ int ml=Math.Max(0,marginLeft),mt=Math.Max(0,marginTop),mr=Math.Max(0,marginRight),mb=Math.Max(0,marginBottom);
+ int panelW=Math.Max(1,w-ml-mr),panelH=Math.Max(1,h-mt-mb);
  int textW=Math.Max(1,panelW-padLeft-padRight),textH=Math.Max(1,panelH-padTop-padBottom);
- int headerH=HeaderBand,footerH=FooterBand,bodyTop=m+padTop+headerH,bodyH=BodyTextHeight;
- var bg=opt.不透明度==0?clear:Ink(opt.背景色,opt.不透明度);
+ int headerH=HeaderBand,footerH=FooterBand,bodyTop=mt+padTop+headerH,bodyH=BodyTextHeight;
+ double backgroundAlpha=OpacityValue(opt.背景跟随文字透明度,opt.不透明度);
+ var bg=backgroundAlpha<=0?clear:Ink(opt.背景色,backgroundAlpha);
  double radius=Math.Max(0,Math.Min(opt.圆角半径,Math.Min(panelW,panelH)/2.0));
- if(!hidden)d.DrawGeometry(bg,null,new M.RectangleGeometry(new W.Rect(m,m,panelW,panelH),radius,radius));
+ if(!hidden)d.DrawGeometry(bg,null,new M.RectangleGeometry(new W.Rect(ml,mt,panelW,panelH),radius,radius));
  if(!hidden){
  if(opt.阅读边框){
-  double borderAlpha=Math.Max(0,Math.Min(100,opt.阅读边框跟随文字透明度?opt.文字不透明度:opt.阅读边框不透明度));
-  if(borderAlpha>0)DrawFrame(d,m,panelW,panelH,radius,Math.Max(0,opt.阅读边框高度),opt.阅读边框颜色,borderAlpha);
+  double borderAlpha=OpacityValue(opt.阅读边框跟随文字透明度,opt.阅读边框不透明度);
+  if(borderAlpha>0)DrawFrame(d,ml,mt,panelW,panelH,radius,Math.Max(0,opt.阅读边框高度),opt.阅读边框颜色,borderAlpha);
  }
- DrawChrome(d,textW,m+padTop,m+panelH-padBottom+underlineFooterGap,m+padLeft+Gutter+1);
- var textClip=new W.Rect(m+padLeft,bodyTop,textW,bodyH);
+ DrawChrome(d,textW,mt+padTop,mt+panelH-padBottom+underlineFooterGap,ml+padLeft+Gutter+1);
+ var textClip=new W.Rect(ml+padLeft,bodyTop,textW,bodyH);
  // Base glyphs stay inside textClip. Decorative layers may use the adjacent
  // content-margin space but never paint over an enabled header or footer.
  int effectTop=bodyTop-(headerH>0?0:padTop);
  int effectBottom=bodyTop+bodyH+(footerH>0?underlineFooterGap:padBottom);
- var effectClip=new W.Rect(m,effectTop,panelW,Math.Max(1,effectBottom-effectTop));
+ var effectClip=new W.Rect(ml,effectTop,panelW,Math.Max(1,effectBottom-effectTop));
  d.PushClip(new M.RectangleGeometry(effectClip,radius,radius));
  if(IsHorizontalScroll){
-  double y=bodyTop+(bodyH-TypeLine(" ").Height)/2,startX=m+padLeft+Gutter+5;
+  double y=bodyTop+(bodyH-TypeLine(" ").Height)/2,startX=ml+padLeft+Gutter+5;
   for(int i=0;i<rows.Count;i++){
    string s=rows[i];var measure=TypeLine(s);
    double x=startX+i*HorizontalScrollDistance-pixelOffset;
@@ -457,14 +491,14 @@ partial class Strip {
  }else{
   for(int i=0;i<rows.Count&&i<rowOffsets.Count&&rowOffsets[i]-pixelOffset<bodyH;i++){
    string s=rows[i];var t=TypeLine(s);double y=bodyTop+rowOffsets[i]-pixelOffset+(Step-t.Height)/2;
-   if(Gutter>0&&rowIds[i]>=0){var n=TypeLine((rowIds[i]+1).ToString());n.SetForegroundBrush(accent);d.DrawText(n,new W.Point(m+padLeft+4,y));}
-   var textPoint=new W.Point(m+padLeft+Gutter+5,y);
+   if(Gutter>0&&rowIds[i]>=0){var n=TypeLine((rowIds[i]+1).ToString());n.SetForegroundBrush(accent);d.DrawText(n,new W.Point(ml+padLeft+4,y));}
+   var textPoint=new W.Point(ml+padLeft+Gutter+5,y);
    DrawBodyLine(d,s,t,textPoint.X,y,accent,textClip);
   }
  }
  d.Pop();
  double wipe=WipeProgress();
- int wipeLeft=m+padLeft,wipeRight=wipeLeft+textW;
+ int wipeLeft=ml+padLeft,wipeRight=wipeLeft+textW;
  if(wipeOldPage!=null&&wipe<1){
   if(WipeHorizontal){
    double wipeX=wipeLeft+textW*wipe,overlayW=Math.Max(0,wipeRight-wipeX);
@@ -475,33 +509,42 @@ partial class Strip {
   }
  }
  if(wipeOldPage!=null){
-  var wipePen=new M.Pen(Ink(opt.擦除线颜色,opt.擦除线不透明度),2);
+  var wipePen=new M.Pen(Ink(opt.擦除线颜色,OpacityValue(opt.擦除线跟随文字透明度,opt.擦除线不透明度)),2);
   if(WipeHorizontal){double wipeX=wipeLeft+textW*wipe;d.DrawLine(wipePen,new W.Point(wipeX,bodyTop),new W.Point(wipeX,bodyTop+bodyH));}
   else{double wipeY=bodyTop+bodyH*wipe;d.DrawLine(wipePen,new W.Point(wipeLeft,wipeY),new W.Point(wipeRight,wipeY));}
  }
- if(opt.显示进度条&&opt.进度条不透明度>0){
-  double left=m+padLeft+5,width=Math.Max(1,textW-10),height=Math.Max(1,Math.Min(opt.进度条高度,Math.Max(1,panelH-4))),top=m+panelH-height-2;
+ double progressAlpha=OpacityValue(opt.进度条跟随文字透明度,opt.进度条不透明度);
+ if(opt.显示进度条&&progressAlpha>0){
+  bool vertical=opt.进度条位置=="左"||opt.进度条位置=="右";
+  bool reverse=opt.进度条方向=="从右到左"||opt.进度条方向=="从下到上";
+  double thickness=Math.Max(1,Math.Min(opt.进度条高度,Math.Max(1,(vertical?panelW:panelH)-4)));
+  double left=vertical?(opt.进度条位置=="左"?ml+2:ml+panelW-thickness-2):ml+padLeft+5;
+  double top=vertical?mt+2:(opt.进度条位置=="上"?mt+2:mt+panelH-thickness-2);
+  double width=vertical?thickness:Math.Max(1,textW-10),height=vertical?Math.Max(1,panelH-4):thickness;
   double progress=body.Length<=1?1:Math.Max(0,Math.Min(1,pos/(double)(body.Length-1)));
-  double alpha=Math.Max(0,Math.Min(100,opt.进度条不透明度));
-  d.DrawRoundedRectangle(Ink(opt.进度条颜色,alpha*0.22),null,new W.Rect(left,top,width,height),height/2,height/2);
-  double filled=width*progress;
-  if(filled>0)d.DrawRoundedRectangle(Ink(opt.进度条颜色,alpha),null,new W.Rect(left,top,Math.Max(height,filled),height),height/2,height/2);
+  double alpha=progressAlpha;
+  d.DrawRoundedRectangle(Ink(opt.进度条颜色,alpha*0.22),null,new W.Rect(left,top,width,height),thickness/2,thickness/2);
+  double filled=(vertical?height:width)*progress;
+  if(filled>0){
+   var fill=vertical?new W.Rect(left,top+(reverse?height-filled:0),width,filled):new W.Rect(left+(reverse?width-filled:0),top,filled,height);
+   d.DrawRoundedRectangle(Ink(opt.进度条颜色,alpha),null,fill,thickness/2,thickness/2);
+  }
  }
  }
  if(!userAwayHidden){
- if(previewOuter)DrawFrame(d,0,w,h,0,1,Color.Red);
- if(previewPanel)DrawFrame(d,m,panelW,panelH,radius,1,Color.Red);
- else if(cue.Enabled)DrawRunningFrame(d,m,panelW,panelH,radius,opt.边线高度,opt.边线长度,opt.边线颜色一,opt.边线颜色二,CuePhase);
+ if(previewOuter)DrawFrame(d,0,0,w,h,0,1,Color.Red);
+ if(previewPanel)DrawFrame(d,ml,mt,panelW,panelH,radius,1,Color.Red);
+ else if(cue.Enabled)DrawRunningFrame(d,ml,mt,panelW,panelH,radius,opt.边线高度,opt.边线长度,opt.边线颜色一,opt.边线颜色二,CuePhase);
  }
  }
  var result=new RenderTargetBitmap(w,h,96,96,M.PixelFormats.Pbgra32);result.Render(visual);return result;}
- static void DrawFrame(M.DrawingContext d,int inset,int w,int h,double radius,double thickness,Color color,double opacity=100){
+ static void DrawFrame(M.DrawingContext d,int left,int top,int w,int h,double radius,double thickness,Color color,double opacity=100){
  double size=Math.Min(thickness,Math.Min(w,h)/2.0),r=Math.Max(0,radius-size/2);
- d.DrawRoundedRectangle(null,new M.Pen(Ink(color,opacity),size),new W.Rect(inset+size/2,inset+size/2,w-size,h-size),r,r);
+ d.DrawRoundedRectangle(null,new M.Pen(Ink(color,opacity),size),new W.Rect(left+size/2,top+size/2,w-size,h-size),r,r);
  }
- static void DrawRunningFrame(M.DrawingContext d,int inset,int w,int h,double radius,int thickness,int segmentLength,Color first,Color second,double phase){
+ static void DrawRunningFrame(M.DrawingContext d,int left,int top,int w,int h,double radius,int thickness,int segmentLength,Color first,Color second,double phase){
  double size=Math.Max(1,Math.Min(thickness,Math.Min(w,h)/2.0)),r=Math.Max(0,radius-size/2);
- var rect=new W.Rect(inset+size/2,inset+size/2,w-size,h-size);
+ var rect=new W.Rect(left+size/2,top+size/2,w-size,h-size);
  d.DrawRoundedRectangle(null,new M.Pen(Ink(second,100),size),rect,r,r);
  double dash=Math.Max(0.5,segmentLength/size);
  var moving=new M.Pen(Ink(first,100),size){DashStyle=new M.DashStyle(new double[]{dash,dash},phase),DashCap=M.PenLineCap.Flat};
@@ -510,14 +553,14 @@ partial class Strip {
  // 重排时只让排版读取目标边界，原生窗口保持上一帧，直到新位图准备好。
  void LayoutWindow(Point location,int width,Action layout){
   var previous=pendingBounds;
-  pendingBounds=new Rectangle(location,new Size(width,TextHeight+padTop+padBottom+margin*2));
+  pendingBounds=new Rectangle(location,new Size(width,TextHeight+padTop+padBottom+marginTop+marginBottom));
   try{layout();}finally{pendingBounds=previous;}
  }
  void Repaint(){
  if(!IsHandleCreated||!Visible||IsDisposed||rows.Count==0||suppressRepaint)return;
- int m=Math.Max(0,margin),w=ContentWidth+padLeft+padRight+m*2;
+ int w=ContentWidth+padLeft+padRight+Math.Max(0,marginLeft)+Math.Max(0,marginRight);
  SyncPointer();
- int h=pendingBounds.HasValue?pendingBounds.Value.Height:TextHeight+padTop+padBottom+m*2;
+ int h=pendingBounds.HasValue?pendingBounds.Value.Height:TextHeight+padTop+padBottom+marginTop+marginBottom;
  Point pt=pendingBounds.HasValue?pendingBounds.Value.Location:Location;
  var page=PaintPage(w,h);var header=new Header{size=40,width=w,height=-h,planes=1,bits=32};
  IntPtr bits,dc=CreateCompatibleDC(IntPtr.Zero),bmp=CreateDIBSection(dc,ref header,0,out bits,IntPtr.Zero,0);

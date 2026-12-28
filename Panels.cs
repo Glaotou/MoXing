@@ -356,7 +356,7 @@ partial class Strip
     }
     void About()
     {
-        var d=new ReaderPanel(this,"墨行 · 本地阅读器  V1.0.1",345);
+        var d=new ReaderPanel(this,"墨行 · 本地阅读器  V1.0.2",345);
         var content=new StackPanel();
         System.Windows.Automation.AutomationProperties.SetName(content,"AboutContent");
         content.Children.Add(ReaderPanel.Note("by: GongJunMing\n有问题请带上日志发送至1147768463@qq.com\n\n开发这款软件的初心是市面上的软件都没有很细致的设置，如果你有想法，我来替你实现。\n生活已经很累了，希望大家可以偷点懒，毕竟摸鱼赚到的时间，才是真正属于自己的时间。\n最后祝大家摸鱼愉快！"));

@@ -42,7 +42,7 @@ function Get-ReaderDarkTextLeft([int]$top,[int]$bottom) {
     $bitmap=Invoke-Reader PaintPage @($form.Width,$form.Height)
     $bytes=New-Object byte[] ($form.Width*$form.Height*4)
     $bitmap.CopyPixels($bytes,($form.Width*4),0)
-    $left=[int](Get-ReaderField margin)+(Get-ReaderField padLeft);$right=$left+[int]$type.GetProperty('ContentWidth',36).GetValue($form)
+    $left=[int](Get-ReaderField marginLeft)+(Get-ReaderField padLeft);$right=$left+[int]$type.GetProperty('ContentWidth',36).GetValue($form)
     for($x=$left;$x -lt $right;$x++){
         for($y=$top;$y -lt $bottom;$y++){
             $i=($y*$form.Width+$x)*4
@@ -63,6 +63,13 @@ function Get-VisualTreeNodes([Windows.DependencyObject]$root) {
         $count=[Windows.Media.VisualTreeHelper]::GetChildrenCount($node)
         for($i=0;$i -lt $count;$i++){$queue.Enqueue([Windows.Media.VisualTreeHelper]::GetChild($node,$i))}
     }
+}
+function Test-IsDescendant($node,$ancestor) {
+    while($node){
+        if([Object]::ReferenceEquals($node,$ancestor)){return $true}
+        $node=$node.Parent
+    }
+    return $false
 }
 $folder=Join-Path $env:TEMP ('MoXingInput-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $folder | Out-Null
@@ -148,7 +155,7 @@ try {
     Invoke-Reader ApplyPreferences @($true)
     $unexpected=@((Get-ReaderField hotkeyCommands).Values | Where-Object {$_ -notin @('read-prev-chapter','read-next-chapter')})
     Assert-Reader ($opt.快捷命令 -eq '' -and $unexpected.Count -eq 0) '清除快捷键后释放全局注册'
-    $m=Get-ReaderField margin
+    $m=Get-ReaderField marginTop
     $cue=Get-ReaderField cue
     $cueSignature=""
     for($x=$m+8;$x -lt $m+208;$x+=4){$pixel=Get-ReaderPixel $x $m;if($pixel.R -gt 200 -and $pixel.G -lt 80 -and $pixel.B -lt 80){$cueSignature+='R'}elseif($pixel.B -gt 200 -and $pixel.R -lt 80 -and $pixel.G -lt 80){$cueSignature+='B'}else{$cueSignature+='.'}}
@@ -481,8 +488,8 @@ try {
             $autoTurnNames=@($autoTurnItems | ForEach-Object {$_.Child.Text})
             Assert-Reader (($turnNames -join ',') -eq '按行,整页,滚动,擦除' -and $settingRows['每次位移'].Children[0].Text -eq '手动滚动距离' -and $settingRows['自动滚动距离'].Children[0].Text -eq '自动滚动距离' -and ($autoTurnNames -join ',') -eq '按行,整页,滚动,擦除') '手动与自动翻页方式及滚动距离分别显示'
             $operationPages=$view.GetType().GetField('pages',36).GetValue($view)
-            $operationNotes=@($operationPages[0].Children | Where-Object {$_ -is [Windows.Controls.TextBlock]} | ForEach-Object {$_.Text})
-            Assert-Reader (@($operationNotes | Where-Object {$_ -eq '自动翻页中，滚动距离和自动翻页间隔数字越小翻页速度越快。手动输入数字可突破滑动条限制。'}).Count -eq 1) '翻页与自动翻页下方显示速度与手动输入提示'
+            $turnCaption=@($operationPages[0].Children | Where-Object {$_ -is [Windows.Controls.TextBlock] -and $_.Text -eq '翻页与自动翻页'})[0]
+            Assert-Reader ($turnCaption.ToolTip.Content -match '分别保存' -and $turnCaption.ToolTip.Content -match '数字越小') '翻页与自动翻页的速度和独立保存提示位于悬浮提示'
             $view.Draft.翻页方式='整页';$view.Draft.滚轮间隔=0;$view.Draft.滚轮控制='当前窗口';$view.Draft.鼠标移出隐藏正文=$false
             $view.GetType().GetMethod('Preview',36).Invoke($view,@())
             Invoke-Reader Jump @(0)
@@ -532,8 +539,12 @@ try {
             Assert-Reader (@($chromeSlots | Where-Object {$null -eq $view.Fields[$_].LongPress}).Count -eq 0 -and $null -eq $view.Fields['字重'].LongPress) '六个页眉页脚槽位可长按单独设置样式'
             $appearanceChildren=$operationPages[1].Children
             $textCaption=$appearanceChildren | Where-Object {$_ -is [Windows.Controls.TextBlock] -and $_.Text -eq '文字'} | Select-Object -First 1
-            $effectCaption=$appearanceChildren | Where-Object {$_ -is [Windows.Controls.TextBlock] -and $_.Text -eq '文字效果'} | Select-Object -First 1
-            Assert-Reader ($textCaption -and $effectCaption -and $appearanceChildren.IndexOf($effectCaption) -eq $appearanceChildren.IndexOf($textCaption)+2) '文字效果栏位于文字栏正下方'
+            $textCard=$appearanceChildren[$appearanceChildren.IndexOf($textCaption)+1]
+            $appearanceNodes=@(Get-VisualTreeNodes $operationPages[1])
+            $effectCaption=$appearanceNodes | Where-Object {$_ -is [Windows.Controls.TextBlock] -and $_.Text -eq '下划线'} | Select-Object -First 1
+            $outlineCaption=$appearanceNodes | Where-Object {$_ -is [Windows.Controls.TextBlock] -and $_.Text -eq '字体描边'} | Select-Object -First 1
+            $shadowCaption=$appearanceNodes | Where-Object {$_ -is [Windows.Controls.TextBlock] -and $_.Text -eq '字体阴影'} | Select-Object -First 1
+            Assert-Reader ($textCaption -and $effectCaption -and $outlineCaption -and $shadowCaption -and (Test-IsDescendant $effectCaption $textCard) -and (Test-IsDescendant $outlineCaption $textCard) -and (Test-IsDescendant $shadowCaption $textCard)) '下划线、字体描边和字体阴影归入文字单元'
             $longPressEvents=[Collections.Generic.List[string]]::new()
             $dropdownTest=[Activator]::CreateInstance($assembly.GetType('ReaderStyle.Dropdown'),[object[]]@([string[]]@('甲','乙'),0))
             $dropdownTest.LongPress=[Action]{$longPressEvents.Add('long')}
@@ -620,7 +631,7 @@ try {
             $view.Fields['四周留白'].Text='25'
             $pixel=Get-ReaderPixel 100 0
             Assert-Reader ($pixel.R -eq 255 -and $pixel.G -eq 0) '调整留白实时显示红框'
-            $bar=$view.Fields['四周留白'].Parent.Parent.Children[2]
+            $bar=@($view.Fields['四周留白'].Parent.Parent.Children | Where-Object {$_.GetType().Name -eq 'MiniSlider'})[0]
             $bar.GetType().GetField('DragCompleted',36).GetValue($bar).Invoke($bar,[EventArgs]::Empty)
             $outerAfterRelease=Get-ReaderPixel 100 0
             Assert-Reader ($outerAfterRelease.A -le 1 -and $outerAfterRelease.R -ge $outerAfterRelease.A -and $outerAfterRelease.G -ge $outerAfterRelease.A -and $outerAfterRelease.B -ge $outerAfterRelease.A) '松开滑块红框立即消失且透明留白不含黑色边缘'
@@ -699,11 +710,20 @@ try {
             Assert-Reader ($sampleSwatch.Width -gt $sampleSwatch.Height -and $swatchRing.CornerRadius.TopLeft -eq 7 -and $swatchDot.CornerRadius.TopLeft -eq 5) '颜色选择与外围选择框均为圆角矩形'
             $previewBorder=$view.Fields["CustomPreview"]
             $customPages=$view.GetType().GetField('pages',36).GetValue($view)
-            $customCaptions=@($customPages[1].Children | Where-Object {$_ -is [Windows.Controls.TextBlock]} | ForEach-Object {$_.Text})
+            $customNodes=@(Get-VisualTreeNodes $customPages[1])
+            $customOuterHeader=$customPages[1].Children | Where-Object {$_ -is [Windows.Controls.TextBlock] -and $_.Text -eq '自定义界面'} | Select-Object -First 1
+            $customOuterCard=$customPages[1].Children[$customPages[1].Children.IndexOf($customOuterHeader)+1]
+            $dayHeader=$customNodes | Where-Object {$_ -is [Windows.Controls.TextBlock] -and $_.Text -eq '日间模板'} | Select-Object -First 1
+            $nightHeader=$customNodes | Where-Object {$_ -is [Windows.Controls.TextBlock] -and $_.Text -eq '黑夜模板'} | Select-Object -First 1
+            $previewHeader=$customNodes | Where-Object {$_ -is [Windows.Controls.TextBlock] -and $_.Text -eq '调整效果预览'} | Select-Object -First 1
+            $customCaptions=@($dayHeader.Parent.Children | Where-Object {$_ -is [Windows.Controls.TextBlock]} | ForEach-Object {$_.Text})
             $dayCaption=[Array]::IndexOf($customCaptions,'日间模板')
             $nightCaption=[Array]::IndexOf($customCaptions,'黑夜模板')
             $previewCaption=[Array]::IndexOf($customCaptions,'调整效果预览')
-            Assert-Reader ($dayCaption -ge 0 -and $nightCaption -eq $dayCaption+1 -and $previewCaption -eq $nightCaption+1) '调整效果预览位于黑夜模板下方'
+            $customMembers=@('日间模板','黑夜模板','调整效果预览','界面与按钮','导航与标签','我的配色')
+            $customHeaderMap=@{}
+            foreach($customName in $customMembers){$customHeaderMap[$customName]=$customNodes | Where-Object {$_ -is [Windows.Controls.TextBlock] -and $_.Text -eq $customName} | Select-Object -First 1}
+            Assert-Reader ($dayCaption -ge 0 -and $nightCaption -eq $dayCaption+1 -and $previewCaption -eq $nightCaption+1 -and @($customMembers | Where-Object {!$customHeaderMap[$_] -or !(Test-IsDescendant $customHeaderMap[$_] $customOuterCard)}).Count -eq 0) '配色模板、预览、配色项与我的配色均归入自定义界面'
             $customRows=$view.GetType().GetField('rows',36).GetValue($view)
             $numberedKeys=@('界面背景色','卡片背景色','控件背景色','界面强调色','界面文字色','辅助文字色','按钮悬停色','悬浮提示背景色','悬浮提示文字色','导航栏底色','选中标签底色')
             $numberedLabels=@($numberedKeys | ForEach-Object {$customRows[$_].Children[0].Text})
@@ -774,8 +794,10 @@ try {
             $customSwitch.IsOn=$false;$customToggle.GetValue($customSwitch).Invoke($customSwitch,[EventArgs]::Empty)
             Assert-Reader (!$view.Draft.自定义界面颜色 -and $view.Tabs.Selected -eq $sectionBefore) "Turning off custom interface preserves current section"
             $modeName=[string][char]0x9f20+[char]0x6807+[char]0x79fb+[char]0x5165+[char]0x6309+[char]0x952e
+            $view.Draft.鼠标移出隐藏正文=$true;$view.GetType().GetMethod("Preview",36).Invoke($view,[object[]]@())
             $mode=$view.Fields[$modeName];$mode.Selected=4;$mode.GetType().GetField("Changed",36).GetValue($mode).Invoke(4)
             Assert-Reader $view.Fields["MouseRevealButton"].IsEnabled "Custom mouse button option is enabled"
+            $view.Draft.鼠标移出隐藏正文=$false;$view.GetType().GetMethod("Preview",36).Invoke($view,[object[]]@())
             $view.Draft.FontOutline=$false;$view.Draft.FontShadow=$false;$view.GetType().GetMethod("Preview",36).Invoke($view,[object[]]@())
             $baseline=Invoke-Reader PaintPage @($form.Width,$form.Height);$baseBytes=New-Object byte[] ($form.Width*$form.Height*4);$baseline.CopyPixels($baseBytes,($form.Width*4),0)
             $view.Draft.FontOutline=$true;$view.GetType().GetMethod("Preview",36).Invoke($view,[object[]]@())
@@ -848,7 +870,7 @@ try {
             $advancedCaptions=@($advancedPages[2].Children | Where-Object {$_ -is [Windows.Controls.TextBlock]} | ForEach-Object {$_.Text})
             $speechCaption=[Array]::IndexOf($advancedCaptions,'自定义朗读配置')
             $logCaption=[Array]::IndexOf($advancedCaptions,'日志')
-            Assert-Reader ($speechCaption -ge 0 -and $logCaption -gt $speechCaption) '高级页提供自定义朗读配置栏'
+            Assert-Reader ($advancedCaptions[0] -eq '系统' -and $speechCaption -ge 0 -and $logCaption -gt $speechCaption) '系统栏位于高级页最上方并提供自定义朗读配置栏'
             $voiceField=$view.Fields['朗读语音']
             Assert-Reader ($voiceField.GetType().Name -eq 'Dropdown' -and $voiceField.Items[0] -eq '跟随系统默认') '朗读语音可选择跟随系统默认或已安装语音'
             $voiceChanged=$voiceField.Items.Count -gt 1
