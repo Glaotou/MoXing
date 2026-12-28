@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.Windows.Forms;
 using System.Drawing;
 using System.Runtime.InteropServices;
+using System.Net;
 using H=HtmlAgilityPack;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
@@ -107,5 +108,28 @@ partial class Strip {
  if(name=="br"){result.Append('\n');return;}
  foreach(var child in node.ChildNodes)AppendHtmlText(child,result);
  if(Regex.IsMatch(name,"^(p|div|li|h[1-6])$"))result.Append('\n');
+ }
+ static string Plain(string html){
+  var flags=RegexOptions.IgnoreCase|RegexOptions.Singleline;
+  html=Regex.Replace(html,@"<(script|style|nav|footer|head|noscript)\b[^>]*>.*?</\1\s*>","",flags,TimeSpan.FromSeconds(2));
+  html=Regex.Replace(html,@"<\s*(br|/p|/div|/li|/h[1-6])\b[^>]*>","\n",flags);
+  return Regex.Replace(WebUtility.HtmlDecode(Regex.Replace(html,@"<[^>]{1,4000}>","")).Replace("\0",""),@"[ \t\r]*\n\s*","\n").Trim();
+ }
+ static int MobiU(byte[] b,int p){return b[p]*256+b[p+1];}
+ static int MobiL(byte[] b,int p){return checked(MobiU(b,p)*65536+MobiU(b,p+2));}
+ static string Mobi(string file){
+  byte[] b=File.ReadAllBytes(file);
+  int h=MobiL(b,78),kind=MobiU(b,h),count=MobiU(b,h+8);
+  if(Encoding.ASCII.GetString(b,h+16,4)!="MOBI"||MobiU(b,h+12)!=0||kind!=1&&kind!=2||count>=MobiU(b,76))throw new Exception("仅支持未加密的普通 MOBI 和 PalmDOC 压缩正文");
+  int length=MobiL(b,h+4);if(length>64000000)throw new Exception("正文过大");byte[] output=new byte[length];int k=0;
+  for(int r=1;r<=count&&k<length;r++){
+   int i=MobiL(b,78+r*8),end=r+1<MobiU(b,76)?MobiL(b,86+r*8):b.Length,begin=k;
+   while(i<end&&k<length&&k-begin<4096){
+    int a=b[i++];if(kind==1||a==0||a>=9&&a<128)output[k++]=(byte)a;
+    else if(a<9){while(a-->0&&k<length)output[k++]=b[i++];}
+    else if(a>=192){output[k++]=32;if(k<length)output[k++]=(byte)(a^128);}
+    else{int code=(a&63)*256+b[i++],off=code>>3;if(off==0||off>k-begin)throw new Exception("MOBI 压缩记录异常");for(int j=0;j<(code&7)+3&&k<length;j++){output[k]=output[k-off];k++;}}
+   }}
+  return Plain(Encoding.GetEncoding(MobiL(b,h+28)==65001?65001:1252).GetString(output,0,k));
  }
 }

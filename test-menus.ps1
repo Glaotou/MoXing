@@ -425,14 +425,12 @@ try{
     if($form.Visible){throw '隐藏失败'}
     Invoke-PanelMethod RestoreReader
     if(!$form.Visible){throw '窗口恢复失败'}
-    Test-Panel Recent @($false)
+    Test-Panel Recent
     Test-Panel PickAttachment
     Test-Panel Chapters
-    Test-Panel Manage @($false) RenameBookmark
+    Test-Panel Manage @() RenameBookmark
     (Get-ReaderField book).Add([Xml.Linq.XElement]::Parse('<mark p="0">第二个书签</mark>'))
-    Test-Panel Manage @($false) MultiDelete
-    Test-Panel Manage @($true)
-    Test-Panel Rules
+    Test-Panel Manage @() MultiDelete
     Test-Panel About
     Test-Panel PromptText @('请输入内容','查找','')
     Test-Panel Settings @() ColorPicker

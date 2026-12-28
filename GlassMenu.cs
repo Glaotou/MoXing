@@ -19,10 +19,10 @@ partial class Strip
             if((bool)typeof(Preferences).GetProperty(key).GetValue(opt,null))actions.Add(new KeyValuePair<string,Action>(label,action));
         };
         add("打开文件","托盘菜单打开文件",Choose);
-        add("我的书架","托盘菜单我的书架",delegate{Recent(false);});
+        add("我的书架","托盘菜单我的书架",delegate{Recent();});
         add("章节目录","托盘菜单章节目录",Chapters);
         if(book!=null)add("添加书签","托盘菜单添加书签",AddBookmark);
-        add("书签管理","托盘菜单书签管理",delegate{Manage(false);});
+        add("书签管理","托盘菜单书签管理",Manage);
         add("跳转与查找","托盘菜单跳转查找",OpenJumpFind);
         add("翻到下一页","托盘菜单翻到下一页",MoveDown);
         add("自动翻页","托盘菜单自动翻页",delegate{if(timer.Enabled)Stop();else Play();});
@@ -140,13 +140,9 @@ partial class Strip
         dialog.ShowDialog();
     }
 
-    void Recent(bool web)
+    void Recent()
     {
-        if(!web){MyBookshelf();return;}
-        var entries=db.Elements("book").Where(b=>IsWeb((string)b.Attribute("file"))).ToArray();
-        string[] paths=entries.Select(b=>(string)b.Attribute("file")).ToArray();
-        string[] names=entries.Select((b,i)=>(string)b.Attribute("title")??paths[i]).ToArray();
-        PickItem("访问历史",names,i=>Web(paths[i],false,false),"暂无网页访问记录。");
+        MyBookshelf();
     }
 
     void MyBookshelf()
@@ -473,7 +469,7 @@ partial class Strip
         {
             bool hasBook=reader.book!=null;
             string title=hasBook?(string)reader.book.Attribute("file"):"";
-            if(hasBook)title=IsWeb(title)?(string)reader.book.Attribute("title")??title:Path.GetFileName(title);
+            if(hasBook)title=Path.GetFileName(title);
             var heading=ReaderPanel.Caption("阅读");
             var status=Ui.Label(hasBook?title+"   "+(100.0*reader.pos/Math.Max(1,reader.body.Length)).ToString("F1")+"%":"尚未打开书籍",Ui.FgDim,11.5);
             status.TextTrimming=TextTrimming.CharacterEllipsis;
@@ -483,11 +479,11 @@ partial class Strip
             page.Children.Add(header);
             page.Children.Add(ReaderPanel.Card(Tiles(2,
                 RunButton("file-open","打开文件",reader.Choose),
-                RunButton("recent-local","我的书架",()=>reader.Recent(false))),
+                RunButton("recent-local","我的书架",()=>reader.Recent())),
                 new Border{Height=5},Tiles(2,
                 RunButton("chapters","章节目录",reader.Chapters),
                 RunButton("bookmark-add","添加书签",reader.AddBookmark,null,hasBook),
-                RunButton("bookmark-manage","书签管理",()=>reader.Manage(false)),
+                RunButton("bookmark-manage","书签管理",reader.Manage),
                 RunButton("jump-find-open","跳转与查找",reader.OpenJumpFind))));
         }
         List<UIElement> WindowActions()

@@ -9,7 +9,6 @@ using System.Linq;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
-using Microsoft.VisualBasic;
 static class AppLog
 {
  static readonly object gate=new object();
@@ -49,12 +48,14 @@ partial class Strip:Form{
  static readonly uint ReplaceInstanceMessage=RegisterWindowMessage("MoXing.ReplacePreviousInstance.41B366ED");
  string data=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MoXing","state.xml");
  XElement db=new XElement("state"),book;
- string body="欢迎使用墨行 · 右键打开菜单，打开书籍或网页开始阅读",line;
+ string body="欢迎使用墨行 · 右键打开菜单，打开书籍开始阅读",line;
  int pos,end,pageEnd;
  Stack<int> history=new Stack<int>();
 
  Timer timer=new Timer{Interval=3000};
  bool pass;
+ // Legacy state migration guard: web-book records from removed online features are excluded from local shelves.
+ static bool IsWeb(string url){Uri u;return Uri.TryCreate(url,UriKind.Absolute,out u)&&(u.Scheme=="http"||u.Scheme=="https");}
 
 
  const TextFormatFlags flags=TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter;

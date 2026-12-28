@@ -9,7 +9,6 @@ using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
-using Microsoft.VisualBasic;
 using Wpf=System.Windows;
 using WpfControls=System.Windows.Controls;
 using WpfInput=System.Windows.Input;
@@ -177,13 +176,13 @@ partial class Strip{
    string parsed=value.Trim().TrimEnd('%').Replace('，','.').Replace(',','.');
    double p;if(double.TryParse(parsed,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out p))Jump((int)(body.Length*p/100));
   }
- void Manage(bool fav){
- var d=new ReaderPanel(this,fav?"收藏夹管理":"书签管理",420);
+ void Manage(){
+ var d=new ReaderPanel(this,"书签管理",420);
  var list=ReaderPanel.List();
- if(!fav)list.SelectionMode=WpfControls.SelectionMode.Extended;
- var items=(fav?db.Elements("book").Where(b=>b.Attribute("fav")!=null):book==null?Enumerable.Empty<XElement>():book.Elements("mark")).ToList();
- foreach(var b in items)list.Items.Add(fav?((string)b.Attribute("title")??(string)b.Attribute("file")):b.Value);
- d.ActionButton(fav?"取消收藏":"删除书签",delegate{DeleteManagedSelection(fav,list,items);},false,true);
+ list.SelectionMode=WpfControls.SelectionMode.Extended;
+ var items=(book==null?Enumerable.Empty<XElement>():book.Elements("mark")).ToList();
+ foreach(var b in items)list.Items.Add(b.Value);
+ d.ActionButton("删除书签",delegate{DeleteManagedSelection(list,items);},false,true);
  int openIndex=-1;
  Action<int> openAt=delegate(int index){if(index<0||index>=items.Count||index>=list.Items.Count)return;openIndex=index;d.DialogResult=true;};
  Action open=delegate{
@@ -195,14 +194,12 @@ partial class Strip{
   if(container!=null)openAt(list.ItemContainerGenerator.IndexFromContainer(container));
  };
  d.Body.Children.Add(list);d.ActionButton("打开",open,true);
- if(!fav){
-  var hint=ReaderStyle.Ui.Label("左键长按书签可重命名。",ReaderStyle.Ui.FgDim,11.5);
-  hint.VerticalAlignment=Wpf.VerticalAlignment.Center;hint.Margin=new Wpf.Thickness(10,0,8,0);
-  d.FooterContent(hint,true);
-  ReaderStyle.Ui.Tip(list,"按住 Ctrl 或 Shift 可多选书签；左键长按可重命名。");
-  ReaderPanel.EnableLongPress(list,delegate(int index){RenameBookmark(d,list,items,index);});
- }
- if(d.ShowDialog()==true&&openIndex>=0&&openIndex<items.Count){var b=items[openIndex];if(fav)Web((string)b.Attribute("file"),false,false);else Jump((int)b.Attribute("p"));}}
+ var hint=ReaderStyle.Ui.Label("左键长按书签可重命名。",ReaderStyle.Ui.FgDim,11.5);
+ hint.VerticalAlignment=Wpf.VerticalAlignment.Center;hint.Margin=new Wpf.Thickness(10,0,8,0);
+ d.FooterContent(hint,true);
+ ReaderStyle.Ui.Tip(list,"按住 Ctrl 或 Shift 可多选书签；左键长按可重命名。");
+ ReaderPanel.EnableLongPress(list,delegate(int index){RenameBookmark(d,list,items,index);});
+ if(d.ShowDialog()==true&&openIndex>=0&&openIndex<items.Count)Jump((int)items[openIndex].Attribute("p"));}
  static int IndexOfListItem(WpfControls.ItemCollection items,object selected){
   if(items==null||selected==null)return -1;
   for(int i=0;i<items.Count;i++)if(Object.ReferenceEquals(items[i],selected))return i;
@@ -213,11 +210,11 @@ partial class Strip{
   foreach(object item in selected){int index=IndexOfListItem(list.Items,item);if(index>=0&&!indexes.Contains(index))indexes.Add(index);}
   indexes.Sort();return indexes;
  }
- void DeleteManagedSelection(bool fav,WpfControls.ListBox list,List<XElement> items){
+ void DeleteManagedSelection(WpfControls.ListBox list,List<XElement> items){
   var indexes=SelectedListIndexes(list);if(indexes.Count==0)return;
   for(int n=indexes.Count-1;n>=0;n--){
    int i=indexes[n];if(i<0||i>=items.Count||i>=list.Items.Count)continue;
-   if(fav)items[i].SetAttributeValue("fav",null);else items[i].Remove();
+   items[i].Remove();
    items.RemoveAt(i);list.Items.RemoveAt(i);
   }
   Save();

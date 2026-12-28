@@ -36,7 +36,6 @@ if($rows[0] -ne '首行缩进测试'){throw 'zero indent must clear original sou
 "PASS $v, single-line first-line indent"
 $f.Dispose()
 $html='<html><head><title>Test</title></head><p>甲</p><p>乙</p><script>hidden</script><a href="2.html">下一章</a></html>'
-if($t.GetMethod("NextLink",40).Invoke($null,@($html,[uri]'https://example.org/a/1.html')) -ne 'https://example.org/a/2.html'){throw 'link'}
 if($t.GetMethod("Plain",40).Invoke($null,@($html)) -match 'hidden|Test'){throw 'html'}
 $b=New-Object byte[] 160
 $b[77]=2;$b[81]=96;$b[89]=144;$b[97]=1;$b[103]=16;$b[105]=1
@@ -45,7 +44,7 @@ $b[126]=253;$b[127]=233
 [Text.Encoding]::ASCII.GetBytes("<p>read test</p>").CopyTo($b,144)
 [IO.File]::WriteAllBytes("$d/b.mobi",$b)
 if($t.GetMethod("Mobi",40).Invoke($null,@("$d/b.mobi")) -ne 'read test'){throw 'mobi'}
-"PASS HTML, link, MOBI"
+"PASS HTML and MOBI"
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $epubPath="$d/malformed.epub"
 $zip=[IO.Compression.ZipFile]::Open($epubPath,[IO.Compression.ZipArchiveMode]::Create)
@@ -94,10 +93,6 @@ if($pdfText -notmatch 'PDF' -or $pdfText -notmatch 'extraction' -or $pdfText -no
 $scannedPath="$d/scanned.pdf";New-TestPdf $scannedPath ''
 try{$loadBook.Invoke($null,@($scannedPath))|Out-Null;throw 'scanned pdf was accepted'}catch{if(!$_.Exception.InnerException -or $_.Exception.InnerException.Message -notmatch '扫描图片型'){throw}}
 "PASS DOCX and text PDF extraction"
-Add-Type -AssemblyName System.Xml.Linq
-$argsHtml=[object[]]@('<html><title>标题</title><div id="story"><p>正文</p><span>过滤</span></div><a href="/b">继续</a></html>',[uri]'https://example.org/a',[System.Xml.Linq.XElement]::Parse('<site body="//div" remove="//span" next="//a"/>'),$null,$null)
-$text=$t.GetMethod('Extract',40).Invoke($null,$argsHtml)
-if($text -ne '正文' -or $argsHtml[4] -ne 'https://example.org/b'){throw 'site extraction'}
 $f=[Activator]::CreateInstance($t,@("$d/state.xml"))
 $t.GetField('data',36).SetValue($f,"$d/state.xml")
 $t.GetField('db',36).SetValue($f,[System.Xml.Linq.XElement]::Parse('<state />'))
@@ -160,7 +155,7 @@ if(!$t.GetField('userAwayHidden',36).GetValue($f) -or !$t.GetField('mouseAwayHid
 $t.GetMethod('RevealMouse',36).Invoke($f,@([System.Windows.Forms.Keys]::ControlKey))
 if(!$t.GetField('userAwayHidden',36).GetValue($f)){throw 'mouse must not cancel manual hide'}
 $f.Dispose()
-"PASS site rules, transparent margin, text layer, multiline, mouse hide, one-time reveal, manual hide isolation"
+"PASS transparent margin, text layer, multiline, mouse hide, one-time reveal, manual hide isolation"
 
 $match=$t.GetMethod('RevealKeyMatches',40)
 $cases=@(
@@ -189,8 +184,6 @@ $prefs.快捷命令='find-text=Alt+S'
 try{$validate.Invoke($null,@($prefs));throw 'duplicate hotkey was accepted'}catch{if(!$_.Exception.InnerException -or $_.Exception.InnerException.Message -notmatch '不能相同'){throw}}
 $prefs=[Activator]::CreateInstance($pt);$prefs.快捷命令='find-text=A'
 try{$validate.Invoke($null,@($prefs));throw 'reading key shortcut conflict was accepted'}catch{if(!$_.Exception.InnerException -or $_.Exception.InnerException.Message -notmatch '上一步'){throw}}
-$prefs=[Activator]::CreateInstance($pt);$prefs.网页代理='127.0.0.1:7890'
-try{$validate.Invoke($null,@($prefs));throw 'proxy without scheme was accepted'}catch{if(!$_.Exception.InnerException -or $_.Exception.InnerException.Message -notmatch '代理格式无效'){throw}}
 $prefs=[Activator]::CreateInstance($pt);$prefs.窗口标题='   '
 try{$validate.Invoke($null,@($prefs));throw 'blank title was accepted'}catch{if(!$_.Exception.InnerException -or $_.Exception.InnerException.Message -notmatch '不能为空'){throw}}
 "PASS settings validation"

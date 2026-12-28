@@ -135,7 +135,6 @@ public class Preferences{
  [Category("通用")]public bool 自动换行{get;set;}
  [Category("通用")]public bool 不留空行{get;set;}
  [Category("翻页与计时")]public double 透明度滚轮步长{get;set;}
- [Browsable(false)]public bool 自动下一页{get;set;}
  [Category("通用")]public bool 鼠标移出隐藏正文{get;set;}
  [Category("通用")]public string 鼠标移入按键{get;set;}
  [Category("通用")]public bool 双击隐藏窗口{get;set;}
@@ -216,7 +215,6 @@ public class Preferences{
  [Category("高级功能")]public bool 托盘菜单退出{get;set;}
  [Browsable(false)]public int 托盘菜单版本{get;set;}
  [Browsable(false)]public string 折叠面板状态{get;set;}
- [Category("高级功能"),Description("可选 HTTP 代理地址，含端口")]public string 网页代理{get;set;}
  public Preferences(){
   折叠面板状态="";
   留白同步调整=true;上留白=下留白=左留白=右留白=16;
@@ -226,7 +224,7 @@ public class Preferences{
  FontOutlineWidth=1;FontOutlineOpacity=65;FontOutlineColor=Color.Black;FontShadowOffset=2;FontShadowOpacity=45;FontShadowColor=Color.Black;
  翻页方式=TurnMode.整页;每次翻行数=1;每次位移=1;自动翻页方式=TurnMode.擦除;自动每次翻行数=1;自动滚动距离=1;每行毫秒=3000;滚轮控制=WheelScope.当前窗口;滚轮间隔=0;擦除线颜色=Color.FromArgb(91,155,255);擦除线不透明度=100;隐藏单位=关闭单位=TimeUnit.分;
  启动边线=true;边线高度=7;边线长度=50;循环间隔=200;边线颜色一=Color.Red;边线颜色二=Color.Blue;边线时长=3000;变色频率=2;边线版本=4;
-  背景色=Color.FromArgb(244,248,253);文字色=Color.FromArgb(0,0,0);高亮色=Color.Red;字体=new Font("微软雅黑",16.2f);字体点数=16.2f;字重="常规";下划线样式="无";下划线高度=1;下划线颜色=Color.Black;下划线距离=2;下划线不透明度=100;下划线跟随文字透明度=true;下划线间隔=2;宽度=525;行高=40;行间距=4;字矩=0;段矩=0;显示页眉=false;显示页脚=false;页眉左="章节";页眉中="";页眉右="";页脚左="";页脚中="";页脚右="页码";页眉左样式="";页眉中样式="";页眉右样式="";页脚左样式="";页脚中样式="";页脚右样式="";页眉内容="章节";页脚内容="页码";页眉位置="左";页脚位置="右";页眉页脚版本=2;字体文件="";阅读高度=0;首行缩进=0;不透明度=100;文字不透明度=100;圆角半径=7;显示进度条=false;进度条高度=4;进度条颜色=Color.FromArgb(91,155,255);进度条不透明度=100;阅读边框=false;阅读边框高度=1;阅读边框颜色=Color.FromArgb(91,155,255);阅读边框不透明度=100;阅读边框跟随文字透明度=false;防截屏=false;显示托盘图标=true;上边距=0;下边距=0;左边距=0;右边距=0;显示行数=6;自动换行=true;自动下一页=true;鼠标移入按键="None";四周留白=16;上一步=Keys.A;下一步=Keys.D;上一章=Keys.Alt|Keys.A;下一章=Keys.Alt|Keys.D;上=Keys.W;下=Keys.S;左=Keys.A;右=Keys.D;老板键="Alt+S";自动播放="";有声阅读="";下一页="";关键词="";每行毫秒=3000;窗口标题="墨行单行阅读器";网页代理="";图标路径="";AppPalettes.Apply(this,AppPalettes.Default(日间模式));}
+  背景色=Color.FromArgb(244,248,253);文字色=Color.FromArgb(0,0,0);高亮色=Color.Red;字体=new Font("微软雅黑",16.2f);字体点数=16.2f;字重="常规";下划线样式="无";下划线高度=1;下划线颜色=Color.Black;下划线距离=2;下划线不透明度=100;下划线跟随文字透明度=true;下划线间隔=2;宽度=525;行高=40;行间距=4;字矩=0;段矩=0;显示页眉=false;显示页脚=false;页眉左="章节";页眉中="";页眉右="";页脚左="";页脚中="";页脚右="页码";页眉左样式="";页眉中样式="";页眉右样式="";页脚左样式="";页脚中样式="";页脚右样式="";页眉内容="章节";页脚内容="页码";页眉位置="左";页脚位置="右";页眉页脚版本=2;字体文件="";阅读高度=0;首行缩进=0;不透明度=100;文字不透明度=100;圆角半径=7;显示进度条=false;进度条高度=4;进度条颜色=Color.FromArgb(91,155,255);进度条不透明度=100;阅读边框=false;阅读边框高度=1;阅读边框颜色=Color.FromArgb(91,155,255);阅读边框不透明度=100;阅读边框跟随文字透明度=false;防截屏=false;显示托盘图标=true;上边距=0;下边距=0;左边距=0;右边距=0;显示行数=6;自动换行=true;鼠标移入按键="None";四周留白=16;上一步=Keys.A;下一步=Keys.D;上一章=Keys.Alt|Keys.A;下一章=Keys.Alt|Keys.D;上=Keys.W;下=Keys.S;左=Keys.A;右=Keys.D;老板键="Alt+S";自动播放="";有声阅读="";下一页="";关键词="";每行毫秒=3000;窗口标题="墨行单行阅读器";图标路径="";AppPalettes.Apply(this,AppPalettes.Default(日间模式));}
  public Preferences Copy(){return (Preferences)MemberwiseClone();}
  public static void ResetTrayMenuDefaults(Preferences p){
   p.托盘菜单打开文件=p.托盘菜单我的书架=p.托盘菜单章节目录=p.托盘菜单添加书签=p.托盘菜单书签管理=p.托盘菜单跳转查找=false;
@@ -412,8 +410,8 @@ partial class Strip{
   {
    case "read-prev":Turn(-1);break;case "read-next":Turn(1);break;
    case "read-prev-chapter":PreviousChapter();break;case "read-next-chapter":NextChapter();break;
-   case "file-open":Choose();break;case "recent-local":Recent(false);break;case "chapters":Chapters();break;
-   case "bookmark-add":if(book!=null)AddBookmark();break;case "bookmark-manage":Manage(false);break;
+   case "file-open":Choose();break;case "recent-local":Recent();break;case "chapters":Chapters();break;
+   case "bookmark-add":if(book!=null)AddBookmark();break;case "bookmark-manage":Manage();break;
    case "go-line":GoLine();break;case "go-percent":Percent();break;case "find-text":Find();break;
    case "find-prev":RepeatFind(true);break;case "find-next":RepeatFind(false);break;
    case "clear-highlight":highlight="";Repaint();break;case "toggle-lines":ToggleLines();break;
@@ -582,7 +580,7 @@ partial class Strip{
  }
  static void ValidatePreferences(Preferences p){
  if(String.IsNullOrWhiteSpace(p.窗口标题))throw new Exception("托盘标题不能为空。");
- p.窗口标题=p.窗口标题.Trim();p.图标路径=(p.图标路径??"").Trim();p.网页代理=(p.网页代理??"").Trim();
+ p.窗口标题=p.窗口标题.Trim();p.图标路径=(p.图标路径??"").Trim();
  if(p.宽度<1)throw new Exception("正文宽度不能小于 1。");
  var shortcuts=ReadCommandShortcuts(p);var seen=new Dictionary<Keys,string>();
  foreach(var item in shortcuts){
@@ -595,8 +593,5 @@ partial class Strip{
  if(!File.Exists(p.图标路径))throw new Exception("找不到图标文件：\n"+p.图标路径);
  try{using(var test=LoadConfiguredIcon(p.图标路径)){}}catch{throw new Exception("无法从该文件加载图标：\n"+p.图标路径);}
  }
- Uri proxy;
- if(!String.IsNullOrEmpty(p.网页代理)&&(!Uri.TryCreate(p.网页代理,UriKind.Absolute,out proxy)||(proxy.Scheme!="http"&&proxy.Scheme!="https")||String.IsNullOrEmpty(proxy.Host)))
- throw new Exception("网页代理格式无效，请填写类似 http://127.0.0.1:7890 的地址。");
  }
 }

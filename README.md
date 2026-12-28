@@ -26,7 +26,6 @@
 - .NET Framework 4.x
 - Windows PowerShell 5.1 或更高版本
 - 有声朗读依赖 Windows 已安装的 `System.Speech` 语音
-- 动态网页功能需要 Microsoft Edge WebView2 Runtime
 
 ## 构建
 
@@ -70,7 +69,7 @@ powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File .\test-menus.ps1
 
 ## 第三方组件
 
-项目使用了 Html Agility Pack、Microsoft WebView2、PdfPig、GlassReader 等第三方组件。对应的许可与版权声明位于 [`licenses/`](licenses/)；这些文件随程序一并分发。
+项目使用了 Html Agility Pack、PdfPig、GlassReader 等第三方组件。对应的许可与版权声明位于 [`licenses/`](licenses/)；这些文件随程序一并分发。
 
 ## 赞助
 

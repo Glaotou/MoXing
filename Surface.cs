@@ -376,7 +376,7 @@ partial class Strip {
   if(book==null)return "";
   string title=(string)book.Attribute("title");if(!String.IsNullOrWhiteSpace(title))return title.Trim();
   string file=(string)book.Attribute("file")??"";
-  return IsWeb(file)?file:Path.GetFileNameWithoutExtension(file);
+  return Path.GetFileNameWithoutExtension(file);
  }
  string ChapterName(ChapterHeading[] chapters,int current)
  {
