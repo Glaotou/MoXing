@@ -1,0 +1,71 @@
+name: Publish V1.0.3
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/publish-v1.0.3.yml
+      - .github/release-notes/v1.0.3.md
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-v1.0.3
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out V1.0.3 tag
+        uses: actions/checkout@v4
+        with:
+          ref: v1.0.3
+
+      - name: Build single-file executable
+        shell: powershell
+        run: .\build.ps1
+
+      - name: Stage release asset
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          Copy-Item -LiteralPath '墨行.exe' -Destination 'dist\MoXing-V1.0.3.exe'
+          if (!(Test-Path -LiteralPath 'dist\MoXing-V1.0.3.exe')) {
+            throw '未生成发布附件 MoXing-V1.0.3.exe'
+          }
+          $version = (Get-Item -LiteralPath 'dist\MoXing-V1.0.3.exe').VersionInfo.ProductVersion
+          if ($version -ne '1.0.3') {
+            throw "发布附件版本不正确：$version"
+          }
+
+      - name: Create GitHub release
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $asset = 'dist\MoXing-V1.0.3.exe'
+          $hash = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash
+          $notes = (Get-Content -LiteralPath '.github\release-notes\v1.0.3.md' -Raw -Encoding UTF8).Replace('{{SHA256}}', $hash)
+          $notesPath = 'dist\release-notes-v1.0.3.md'
+          Set-Content -LiteralPath $notesPath -Value $notes -Encoding UTF8
+
+          gh release view v1.0.3 --json tagName 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            gh release edit v1.0.3 --title '墨行 V1.0.3' --notes-file $notesPath
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            gh release upload v1.0.3 $asset --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          else {
+            gh release create v1.0.3 $asset --verify-tag --title '墨行 V1.0.3' --notes-file $notesPath
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+          Write-Host "已发布 v1.0.3，SHA-256: $hash"
