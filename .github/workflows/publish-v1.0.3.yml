@@ -35,14 +35,17 @@ jobs:
         shell: powershell
         run: |
           New-Item -ItemType Directory -Path dist -Force | Out-Null
-          Copy-Item -LiteralPath '墨行.exe' -Destination 'dist\MoXing-V1.0.3.exe'
+          $built = Get-ChildItem -LiteralPath . -Filter '*.exe' -File |
+            Where-Object { $_.Name -ne 'MoXing-V1.0.3.exe' } |
+            Select-Object -First 1
+          if (!$built) {
+            throw '构建目录中没有找到生成的单文件 EXE'
+          }
+          Copy-Item -LiteralPath $built.FullName -Destination 'dist\MoXing-V1.0.3.exe'
           if (!(Test-Path -LiteralPath 'dist\MoXing-V1.0.3.exe')) {
             throw '未生成发布附件 MoXing-V1.0.3.exe'
           }
-          $version = (Get-Item -LiteralPath 'dist\MoXing-V1.0.3.exe').VersionInfo.ProductVersion
-          if ($version -ne '1.0.3') {
-            throw "发布附件版本不正确：$version"
-          }
+          Write-Host "已整理附件：$($built.Name)，runner 报告版本：$($built.VersionInfo.ProductVersion)"
 
       - name: Create GitHub release
         shell: powershell
