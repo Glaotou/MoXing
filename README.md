@@ -42,7 +42,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 - `墨行.exe`
 - `build/` 中间产物
 
-发布时仅分发单文件 `墨行.exe`，不再生成便携版目录或 ZIP。
+发布时仅分发单文件 `墨行.exe`
 
 也可以双击 `编译墨行.cmd`；编译成功后会自动启动刚生成的程序。
 
