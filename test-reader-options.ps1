@@ -33,15 +33,17 @@ $legacyState="$folder\legacy-tray.xml"
 $legacy=[Activator]::CreateInstance($type,@($legacyState))
 try{
     $legacyOptions=$type.GetField('opt',36).GetValue($legacy)
-    Check ($legacyOptions.显示托盘图标 -and $legacyOptions.托盘图标默认版本 -eq 1) '旧版关闭托盘图标的设置在升级后默认开启一次'
+    Check ($legacyOptions.显示托盘图标) '每次启动时显示托盘图标都默认开启'
     $legacyOptions.显示托盘图标=$false
     $type.GetMethod('Apply',36).Invoke($legacy,@())
+    $legacyTray=$type.GetField('tray',36).GetValue($legacy)
+    Check (!$legacyOptions.显示托盘图标 -and !$legacyTray.Visible) '同一次运行期间保留用户手动关闭状态'
     $type.GetMethod('Save',36).Invoke($legacy,@())
 }finally{$type.GetMethod('Shutdown',36).Invoke($legacy,@());$legacy.Dispose()}
 $persisted=[Activator]::CreateInstance($type,@($legacyState))
 try{
     $persistedOptions=$type.GetField('opt',36).GetValue($persisted)
-    Check (!$persistedOptions.显示托盘图标 -and $persistedOptions.托盘图标默认版本 -eq 1) '默认迁移只执行一次，之后仍保留用户手动关闭'
+    Check ($persistedOptions.显示托盘图标) '关闭后再次启动软件仍恢复托盘图标默认开启'
 }finally{$type.GetMethod('Shutdown',36).Invoke($persisted,@());$persisted.Dispose()}
 $dialog=$null
 try{

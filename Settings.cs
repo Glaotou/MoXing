@@ -214,11 +214,9 @@ public class Preferences{
  [Category("高级功能")]public bool 托盘菜单边线提示{get;set;}
  [Category("高级功能")]public bool 托盘菜单退出{get;set;}
  [Browsable(false)]public int 托盘菜单版本{get;set;}
- [Browsable(false)]public int 托盘图标默认版本{get;set;}
  [Browsable(false)]public string 折叠面板状态{get;set;}
  public Preferences(){
   折叠面板状态="";
-  托盘图标默认版本=1;
   留白同步调整=true;上留白=下留白=左留白=右留白=16;
   进度条位置="下";进度条方向="从左到右";透明度滚轮步长=5;
  CustomTemplate1=CustomTemplate2=CustomTemplate3=CustomTemplate4="";CustomTemplateName1=CustomTemplateName2=CustomTemplateName3=CustomTemplateName4="";快捷命令="";快捷键版本=true;MouseRevealButton="Middle";跟随系统主题=true;日间模式=true;朗读语音="";朗读音量=100;朗读音调=0;朗读停顿=0;
@@ -323,7 +321,9 @@ partial class Strip{
   }
   if(db.Attribute("option快捷键版本")==null){opt.自动播放="";opt.有声阅读="";opt.下一页="";opt.关键词="";opt.快捷命令="";opt.快捷键版本=true;}
   if(((int?)db.Attribute("option托盘菜单版本")??0)<2)Preferences.ResetTrayMenuDefaults(opt);
-  if(((int?)db.Attribute("option托盘图标默认版本")??0)<1){opt.显示托盘图标=true;opt.托盘图标默认版本=1;}
+  // The tray icon is session-only: every launch starts visible, while a manual
+  // change during the current run remains untouched until the process exits.
+  opt.显示托盘图标=true;
  if(db.Attribute("option自动隐藏")==null)opt.自动隐藏=N("option超时分钟",0);
  ResolveThemePreference(opt);
  NormalizeNewOptions(opt);
