@@ -358,7 +358,7 @@ partial class Strip
     }
     void About()
     {
-        var d=new ReaderPanel(this,"墨行 · 本地阅读器  V1.0.2",345);
+        var d=new ReaderPanel(this,"墨行 · 本地阅读器  V1.0.3",345);
         var content=new StackPanel();
         System.Windows.Automation.AutomationProperties.SetName(content,"AboutContent");
         const string releasePage="https://github.com/Glaotou/MoXing";

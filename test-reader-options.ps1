@@ -1,6 +1,17 @@
 ﻿Set-Location $PSScriptRoot
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms,PresentationFramework,PresentationCore,WindowsBase
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class ShortcutMouseProbe
+{
+    [DllImport("user32.dll")]
+    public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+    [DllImport("user32.dll")]
+    public static extern int GetWindowLong(IntPtr window, int index);
+}
+'@
 $assembly=[Reflection.Assembly]::LoadFrom((Resolve-Path 'build\app\MoXing.App.exe'))
 $type=$assembly.GetType('Strip')
 $folder=Join-Path $env:TEMP ('MoXingOptions-'+[guid]::NewGuid().ToString('N'))
@@ -20,6 +31,11 @@ function Pixel($bitmap,$x,$y){
     $bytes=New-Object byte[] 4
     $bitmap.CopyPixels([Windows.Int32Rect]::new([int]$x,[int]$y,1,1),$bytes,4,0)
     return ($bytes[2] -eq 255 -and $bytes[1] -eq 0 -and $bytes[0] -eq 0)
+}
+function PixelAt($bitmap,$x,$y){
+    $bytes=New-Object byte[] 4
+    $bitmap.CopyPixels([Windows.Int32Rect]::new([int]$x,[int]$y,1,1),$bytes,4,0)
+    return [Drawing.Color]::FromArgb($bytes[3],$bytes[2],$bytes[1],$bytes[0])
 }
 function Get-LogicalNodes($root){
     $root
@@ -49,6 +65,13 @@ $dialog=$null
 try{
     $opt=Field opt;$opt.鼠标移出隐藏正文=$false;$opt.启动边线=$false
     $form.Show();Invoke-Reader Apply;Pump
+    $middleProbe=$type.GetMethod('MakeMouseShortcut',40).Invoke($null,@([Windows.Forms.Keys]::None,4))
+    $opt.快捷命令='window-topmost='+([int]$middleProbe);Invoke-Reader Apply;$beforeTopMost=$form.TopMost
+    [ShortcutMouseProbe]::mouse_event(0x20,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 70
+    [ShortcutMouseProbe]::mouse_event(0x40,0,0,0,[UIntPtr]::Zero)
+    for($probe=0;$probe -lt 12;$probe++){Pump;Start-Sleep -Milliseconds 20}
+    Check ($form.TopMost -ne $beforeTopMost) '鼠标中键全局快捷键可触发命令'
+    $opt.快捷命令='';$form.TopMost=$beforeTopMost;Invoke-Reader Apply
     $opt.鼠标移出隐藏正文=$true;$opt.鼠标移入按键='Ctrl'
     $type.GetField('mouseOver',36).SetValue($form,$false);Invoke-Reader Apply
     $visibility=@{Seen=$false;Visible=$false;ContentHidden=$true;MouseAway=$true;Editing=$false}
@@ -153,6 +176,35 @@ try{
     $backgroundPixel=New-Object byte[] 4;$bitmap.CopyPixels([Windows.Int32Rect]::new([int]($form.Width/2),[int]($form.Height-$m-2),1,1),$backgroundPixel,4,0)
     Check ($backgroundPixel[3] -ge 120 -and $backgroundPixel[3] -le 135) '背景跟随文字透明度实际改变背景 Alpha'
     $opt.背景跟随文字透明度=$false;$opt.文字不透明度=0;Invoke-Reader Apply
+    $opt.显示进度条=$false;$opt.不透明度=0;$opt.阅读边框=$true;$opt.阅读边框高度=2;$opt.阅读边框颜色=[Drawing.Color]::Red;$opt.阅读边框不透明度=100;$opt.阅读边框跟随文字透明度=$false;$opt.边框隐藏常显=$true
+    Invoke-Reader Apply;Invoke-Reader HideReader
+    $bitmap=Invoke-Reader PaintPage @($form.Width,$form.Height);$borderPixel=PixelAt $bitmap ([int]($form.Width/2)) ([int]((Field marginTop)+1))
+    Check ($form.Visible -and (Field userAwayHidden) -and $borderPixel.R -gt 200 -and $borderPixel.G -lt 80 -and $borderPixel.A -gt 200) '隐藏主界面后背景边框线可保持显示'
+    Invoke-Reader RestoreReader;Pump
+    $opt.边框隐藏常显=$false;Invoke-Reader Apply;Invoke-Reader HideReader
+    Check (!$form.Visible) '隐藏常显关闭时主界面仍按原方式完全隐藏'
+    Invoke-Reader RestoreReader;Pump
+    $opt.阅读边框=$false;$opt.隐藏常显模式='主界面像素';$opt.隐藏常显像素='0.5,0.5';$opt.隐藏常显颜色=[Drawing.Color]::Blue
+    Invoke-Reader Apply;Invoke-Reader HideReader
+    $bitmap=Invoke-Reader PaintPage @($form.Width,$form.Height);$pixel=PixelAt $bitmap ([int]($form.Width/2)) ([int]($form.Height/2))
+    Check ($form.Visible -and $pixel.B -gt 200 -and $pixel.R -lt 40 -and $pixel.A -gt 200) '隐藏主界面后可常显所选像素点并使用自定义颜色'
+    $opt.隐藏常显不透明度=50;Invoke-Reader Apply;$bitmap=Invoke-Reader PaintPage @($form.Width,$form.Height);$pixel=PixelAt $bitmap ([int]($form.Width/2)) ([int]($form.Height/2))
+    Check ($pixel.A -ge 120 -and $pixel.A -le 135 -and $pixel.B -ge 100 -and $pixel.B -le 150) '主界面常显像素支持透明度调整'
+    $opt.隐藏常显不透明度=100;Invoke-Reader Apply
+    $opt.隐藏常显像素粗细=5;Invoke-Reader Apply;$bitmap=Invoke-Reader PaintPage @($form.Width,$form.Height);$pixel=PixelAt $bitmap ([int]($form.Width/2)+2) ([int]($form.Height/2)+2)
+    Check ($pixel.B -gt 200 -and $pixel.R -lt 40) '主界面常显像素粗细可调'
+    $opt.隐藏常显像素粗细=1;Invoke-Reader Apply
+    Invoke-Reader RestoreReader;Pump
+    $overlayImage="$folder\overlay.png";$bitmapSource=New-Object Drawing.Bitmap 4,4
+    try{for($iy=0;$iy -lt 4;$iy++){for($ix=0;$ix -lt 4;$ix++){$bitmapSource.SetPixel($ix,$iy,[Drawing.Color]::Magenta)}};$bitmapSource.Save($overlayImage,[Drawing.Imaging.ImageFormat]::Png)}finally{$bitmapSource.Dispose()}
+    $opt.隐藏常显模式='自定义图片';$opt.隐藏常显图片=$overlayImage;Invoke-Reader Apply;Invoke-Reader HideReader
+    $bitmap=Invoke-Reader PaintPage @($form.Width,$form.Height);$pixel=PixelAt $bitmap ([int]($form.Width/2)) ([int]($form.Height/2))
+    Check ($form.Visible -and $pixel.R -gt 200 -and $pixel.B -gt 200 -and $pixel.G -lt 50) '隐藏主界面后可常显自定义图片'
+    $opt.隐藏常显图片区域='0.25,0.25,0.2,0.2';$opt.隐藏常显图片大小=50;Invoke-Reader Apply;$bitmap=Invoke-Reader PaintPage @($form.Width,$form.Height)
+    $pixel=PixelAt $bitmap ([int]($form.Width*0.35)) ([int]($form.Height*0.35));$outside=PixelAt $bitmap ([int]($form.Width*0.7)) ([int]($form.Height*0.7))
+    Check ($pixel.R -gt 200 -and $pixel.B -gt 200 -and $outside.A -le 1) '自定义图片显示区域和大小可微调并按区域裁剪'
+    Invoke-Reader RestoreReader;Pump
+    $opt.隐藏常显模式='关闭';$opt.隐藏常显图片='';$opt.隐藏常显图片区域='0,0,1,1';$opt.隐藏常显图片大小=100;$opt.隐藏常显像素='';$opt.隐藏常显不透明度=100;$opt.不透明度=100;Invoke-Reader Apply
     $opt.透明度滚轮步长=2.5;$opt.不透明度=50
     [void](Invoke-Reader AdjustBackgroundOpacity @(120));Check ($opt.不透明度 -eq 52.5) 'Ctrl 滚轮应用自定义 2.5 步长'
     [void](Invoke-Reader AdjustBackgroundOpacity @(-120));Check ($opt.不透明度 -eq 50) 'Ctrl 滚轮反向恢复'
@@ -211,6 +263,8 @@ try{
     $readingHeader=@($lookChildren | Where-Object {$_ -is [Windows.Controls.TextBlock] -and $_.Text -eq '正文区域'})[0]
     $readingUnit=$lookChildren[$lookChildren.IndexOf($readingHeader)+1]
     Check ((Test-Descendant (& $findFold '内容边距（像素）') $readingUnit) -and (Test-Descendant (& $findFold '进度条') $readingUnit) -and (Test-Descendant (& $findFold '启动边线提示') $readingUnit)) '内容边距、进度条、启动边线提示归入正文区域单元'
+    $hiddenHeader=& $findFold '隐藏后常显';$marginHeader=& $findFold '内容边距（像素）'
+    Check ((Test-Descendant $hiddenHeader $readingUnit) -and $hiddenHeader.Parent.Children.IndexOf($hiddenHeader) -lt $hiddenHeader.Parent.Children.IndexOf($marginHeader) -and $hintRows['边框隐藏常显'].Children[0].Text -eq '边框线常显') '边框线常显和隐藏图案五类设置归入隐藏后常显并位于内容边距上方'
     $syncMargin=$view.Fields['留白同步调整'];$marginBars=$view.GetType().GetField('sliderBars',36).GetValue($view)
     Check ($syncMargin -is [Windows.Controls.CheckBox] -and $syncMargin.IsChecked -and !$hintRows['上留白'].IsEnabled -and $marginBars['四周留白'].IsEnabled) '四周透明留白默认同步，下方上下左右控件变灰'
     $view.Fields['四周留白'].Text='20';Pump
@@ -232,6 +286,32 @@ try{
     $customUnit=$lookChildren[$lookChildren.IndexOf($customHeader)+1]
     $customMembers=@('日间模板','黑夜模板','调整效果预览','界面与按钮','导航与标签','我的配色')
     Check (@($customMembers | Where-Object {!(Test-Descendant (& $findFold $_) $customUnit)}).Count -eq 0) '六个自定义配色分组全部归入自定义界面单元'
+    Check ($view.Fields.ContainsKey('隐藏常显模式') -and $view.Fields.ContainsKey('隐藏常显图片') -and $view.Fields.ContainsKey('隐藏常显图片区域') -and $view.Fields.ContainsKey('隐藏常显图片大小') -and $view.Fields.ContainsKey('隐藏常显像素') -and $view.Fields.ContainsKey('隐藏常显像素粗细') -and $view.Fields.ContainsKey('隐藏常显颜色') -and $view.Fields.ContainsKey('隐藏常显不透明度') -and $view.Draft.隐藏常显模式 -eq '关闭' -and !$hintRows['隐藏常显图片'].IsEnabled -and !$hintRows['隐藏常显图片区域'].IsEnabled -and !$hintRows['隐藏常显图片大小'].IsEnabled -and !$hintRows['隐藏常显像素'].IsEnabled -and !$hintRows['隐藏常显不透明度'].IsEnabled) '隐藏后常显面板提供边框线常显、图片、显示区域、显示大小、主界面像素、粗细、颜色和不透明度设置'
+    Choose '隐藏常显模式' 1;Check ($hintRows['隐藏常显图片'].IsEnabled -and $hintRows['隐藏常显图片区域'].IsEnabled -and $hintRows['隐藏常显图片大小'].IsEnabled -and !$hintRows['隐藏常显像素'].IsEnabled -and !$hintRows['隐藏常显颜色'].IsEnabled -and $hintRows['隐藏常显不透明度'].IsEnabled) '选择自定义图片后启用图片路径、显示区域、显示大小与不透明度设置'
+    $view.Fields['隐藏常显图片'].Text=$overlayImage;$view.Draft.隐藏常显图片区域='0.2,0.2,0.4,0.4';$view.Draft.隐藏常显图片大小=80;$view.Draft.隐藏常显图片裁剪='0,0,1,1'
+    $view.GetType().GetMethod('Preview',36).Invoke($view,@());Pump
+    $transparentStyle=[ShortcutMouseProbe]::GetWindowLong($form.Handle,-20)
+    Check ([bool](Field previewHiddenOverlay) -and [bool]$type.GetProperty('ContentHidden',36).GetValue($form) -and ($transparentStyle -band 0x20) -ne 0 -and $view.Fields.ContainsKey('隐藏常显图片裁剪')) '调整图片显示区域、大小或裁剪时主界面临时隐藏并以鼠标穿透方式实时预览'
+    $cropImage="$folder\crop.png";$cropBitmap=New-Object Drawing.Bitmap 8,4
+    try{for($iy=0;$iy -lt 4;$iy++){for($ix=0;$ix -lt 8;$ix++){$cropBitmap.SetPixel($ix,$iy,$(if($ix -lt 4){[Drawing.Color]::Red}else{[Drawing.Color]::Blue}))}};$cropBitmap.Save($cropImage,[Drawing.Imaging.ImageFormat]::Png)}finally{$cropBitmap.Dispose()}
+    $view.Fields['隐藏常显图片'].Text=$cropImage;$view.Draft.隐藏常显图片区域='0,0,1,1';$view.Draft.隐藏常显图片大小=100;$view.Draft.隐藏常显图片裁剪='0,0,0.5,1'
+    $view.GetType().GetMethod('Preview',36).Invoke($view,@());$bitmap=Invoke-Reader PaintPage @($form.Width,$form.Height)
+    $leftCrop=PixelAt $bitmap ([int]($form.Width/2)) ([int]($form.Height/2))
+    $view.Draft.隐藏常显图片裁剪='0.5,0,0.5,1';$view.GetType().GetMethod('Preview',36).Invoke($view,@());$bitmap=Invoke-Reader PaintPage @($form.Width,$form.Height)
+    $rightCrop=PixelAt $bitmap ([int]($form.Width/2)) ([int]($form.Height/2))
+    Check ($leftCrop.R -gt 200 -and $leftCrop.B -lt 70 -and $rightCrop.B -gt 200 -and $rightCrop.R -lt 70) '图片裁剪保留所选区域并实际改变常显输出'
+    Choose '隐藏常显模式' 2;Check (!$hintRows['隐藏常显图片'].IsEnabled -and $hintRows['隐藏常显像素'].IsEnabled -and $hintRows['隐藏常显像素粗细'].IsEnabled -and $hintRows['隐藏常显颜色'].IsEnabled -and $hintRows['隐藏常显不透明度'].IsEnabled) '选择主界面像素后启用像素选择、粗细、颜色与不透明度设置'
+    Choose '隐藏常显模式' 0
+    $pickState=@{Done=$false};$pickCallback=[Action]{$pickState.Done=$true}
+    $type.GetMethod('BeginHiddenPixelPicking',36).Invoke($form,@($pickCallback))
+    $pickHint=$type.GetField('pickHintForm',36).GetValue($form)
+    Check ($pickHint -and $pickHint.Visible -and !$pickHint.ShowInTaskbar -and @($pickHint.Controls | Where-Object {$_.Text -like '*右键或 Esc 结束*'}).Count -eq 1) '像素选择模式显示独立且跟随鼠标的悬浮提示'
+    $type.GetMethod('MovePickHint',36).Invoke($form,@())
+    $type.GetMethod('AddHiddenOverlayLine',36).Invoke($form,@([Drawing.Point]::new(20,[int]($form.Height/2)),[Drawing.Point]::new(90,[int]($form.Height/2))))
+    $type.GetMethod('FinishHiddenPixelPicking',36).Invoke($form,@())
+    $pickedPoints=$type.GetMethod('HiddenOverlayPoints',36).Invoke($form,@())
+    Check ($pickState.Done -and $view.Draft.隐藏常显模式 -eq '主界面像素' -and $pickedPoints.Count -ge 70) '可从主界面拖动划选连续像素并结束选择'
+    $view.Draft.隐藏常显模式='关闭';$view.Draft.隐藏常显像素='';$view.GetType().GetMethod('Preview',36).Invoke($view,@())
     $foldClick=[Windows.Input.MouseButtonEventArgs]::new([Windows.Input.Mouse]::PrimaryDevice,0,[Windows.Input.MouseButton]::Left)
     $foldClick.RoutedEvent=[Windows.UIElement]::MouseLeftButtonUpEvent;$underlineHeader.RaiseEvent($foldClick);Pump
     Check ($underlineHeader.GetType().GetProperty('Expanded').GetValue($underlineHeader) -eq $false -and $underlinePanel.Visibility -eq [Windows.Visibility]::Collapsed) '下划线六项设置可折叠'
@@ -302,6 +382,24 @@ try{
     $keyEvent=[Windows.Input.KeyEventArgs]::new([Windows.Input.Keyboard]::PrimaryDevice,[Windows.PresentationSource]::FromVisual($dialog),0,[Windows.Input.Key]::B)
     $keyEvent.RoutedEvent=[Windows.Input.Keyboard]::PreviewKeyDownEvent;$shortcutCap.RaiseEvent($keyEvent);Pump
     Check ($view.Draft.上一步 -eq [Windows.Forms.Keys]::B) '再次点击后可以录入新的快捷键'
+    $makeMouse=$type.GetMethod('MakeMouseShortcut',40);$formatShortcut=$type.GetMethod('FormatShortcut',40);$unsupported=$type.GetMethod('IsUnsupportedStandaloneMouseShortcut',40)
+    $middleKey=$makeMouse.Invoke($null,@([Windows.Forms.Keys]::None,4));$bothKey=$makeMouse.Invoke($null,@([Windows.Forms.Keys]::None,3));$sideKey=$makeMouse.Invoke($null,@([Windows.Forms.Keys]::None,(8 -bor 16)));$ctrlLeft=$makeMouse.Invoke($null,@([Windows.Forms.Keys]::Control,1));$mixedKey=$makeMouse.Invoke($null,@(([Windows.Forms.Keys]::Control -bor [Windows.Forms.Keys]::A),4))
+    Check (($formatShortcut.Invoke($null,@($middleKey)) -eq '中键') -and ($formatShortcut.Invoke($null,@($bothKey)) -eq '左键+右键') -and ($formatShortcut.Invoke($null,@($sideKey)) -eq '侧键1+侧键2') -and ($formatShortcut.Invoke($null,@($ctrlLeft)) -eq 'Ctrl+左键') -and ($formatShortcut.Invoke($null,@($mixedKey)) -eq 'Ctrl+A+中键')) '鼠标中键、左右键组合、侧键及混合组合编码显示正确'
+    Check ($unsupported.Invoke($null,@($makeMouse.Invoke($null,@([Windows.Forms.Keys]::None,1)))) -and $unsupported.Invoke($null,@($makeMouse.Invoke($null,@([Windows.Forms.Keys]::None,2)))) -and !$unsupported.Invoke($null,@($middleKey)) -and !$unsupported.Invoke($null,@($bothKey)) -and !$unsupported.Invoke($null,@($ctrlLeft))) '仅拒绝单独左键或单独右键，其它组合均允许'
+    $view.Draft.快捷命令='window-topmost='+([int]$sideKey);$decodedShortcuts=$type.GetMethod('ReadCommandShortcuts',40).Invoke($null,@($view.Draft))
+    Check ($decodedShortcuts['window-topmost'] -eq $sideKey) '鼠标组合快捷命令可持久化解析'
+    $beginCapture=[Windows.Input.MouseButtonEventArgs]::new([Windows.Input.Mouse]::PrimaryDevice,0,[Windows.Input.MouseButton]::Left);$beginCapture.RoutedEvent=[Windows.UIElement]::MouseLeftButtonUpEvent;[void]$shortcutCap.RaiseEvent($beginCapture);Pump
+    $leftDown=[Windows.Input.MouseButtonEventArgs]::new([Windows.Input.Mouse]::PrimaryDevice,0,[Windows.Input.MouseButton]::Left);$leftDown.RoutedEvent=[Windows.Input.Mouse]::PreviewMouseDownEvent;$shortcutCap.RaiseEvent($leftDown)
+    $leftUp=[Windows.Input.MouseButtonEventArgs]::new([Windows.Input.Mouse]::PrimaryDevice,0,[Windows.Input.MouseButton]::Left);$leftUp.RoutedEvent=[Windows.Input.Mouse]::PreviewMouseUpEvent;$shortcutCap.RaiseEvent($leftUp)
+    Check ($view.Draft.上一步 -eq [Windows.Forms.Keys]::B -and [bool]$shortcutCap.GetType().GetField('capturing',36).GetValue($shortcutCap)) '捕获快捷键时单独左键不生效'
+    $middleDown=[Windows.Input.MouseButtonEventArgs]::new([Windows.Input.Mouse]::PrimaryDevice,0,[Windows.Input.MouseButton]::Middle);$middleDown.RoutedEvent=[Windows.Input.Mouse]::PreviewMouseDownEvent;$shortcutCap.RaiseEvent($middleDown)
+    $middleUp=[Windows.Input.MouseButtonEventArgs]::new([Windows.Input.Mouse]::PrimaryDevice,0,[Windows.Input.MouseButton]::Middle);$middleUp.RoutedEvent=[Windows.Input.Mouse]::PreviewMouseUpEvent;$shortcutCap.RaiseEvent($middleUp);Pump
+    Check ($formatShortcut.Invoke($null,@($view.Draft.上一步)) -eq '中键') '键帽可直接录入鼠标中键快捷键'
+    $beginCapture=[Windows.Input.MouseButtonEventArgs]::new([Windows.Input.Mouse]::PrimaryDevice,0,[Windows.Input.MouseButton]::Left);$beginCapture.RoutedEvent=[Windows.UIElement]::MouseLeftButtonUpEvent;[void]$shortcutCap.RaiseEvent($beginCapture);Pump
+    $leftDown=[Windows.Input.MouseButtonEventArgs]::new([Windows.Input.Mouse]::PrimaryDevice,0,[Windows.Input.MouseButton]::Left);$leftDown.RoutedEvent=[Windows.Input.Mouse]::PreviewMouseDownEvent;$shortcutCap.RaiseEvent($leftDown)
+    $rightDown=[Windows.Input.MouseButtonEventArgs]::new([Windows.Input.Mouse]::PrimaryDevice,0,[Windows.Input.MouseButton]::Right);$rightDown.RoutedEvent=[Windows.Input.Mouse]::PreviewMouseDownEvent;$shortcutCap.RaiseEvent($rightDown)
+    $rightUp=[Windows.Input.MouseButtonEventArgs]::new([Windows.Input.Mouse]::PrimaryDevice,0,[Windows.Input.MouseButton]::Right);$rightUp.RoutedEvent=[Windows.Input.Mouse]::PreviewMouseUpEvent;$shortcutCap.RaiseEvent($rightUp);Pump
+    Check ($formatShortcut.Invoke($null,@($view.Draft.上一步)) -eq '左键+右键') '键帽可录入同时按下左键与右键的组合'
 
     $view.SelectPage(1);[void]$dialog.Activate();[Windows.Input.Keyboard]::ClearFocus();Pump
     $marginInput=$view.Fields['上边距'];$marginBefore=$view.Draft.上边距
@@ -363,12 +461,13 @@ public static class RevealKeyProbe
     $view.Draft.背景跟随文字透明度=$true;$view.Draft.进度条跟随文字透明度=$true;$view.Draft.擦除线跟随文字透明度=$true
     $view.Draft.FontOutlineFollowText=$true;$view.Draft.FontShadowFollowText=$true;$view.Draft.阅读边框跟随文字透明度=$true
     $view.Draft.留白同步调整=$false;$view.Draft.上留白=10;$view.Draft.下留白=11;$view.Draft.左留白=12;$view.Draft.右留白=13
+    $view.Draft.边框隐藏常显=$true;$view.Draft.隐藏常显模式='主界面像素';$view.Draft.隐藏常显图片区域='0.1,0.2,0.3,0.4';$view.Draft.隐藏常显图片大小=123.45;$view.Draft.隐藏常显像素='0.25,0.75;0.5,0.5';$view.Draft.隐藏常显像素粗细=6;$view.Draft.隐藏常显颜色=[Drawing.Color]::FromArgb(1,2,3);$view.Draft.隐藏常显不透明度=37;$view.Draft.上一步=$bothKey
     Toggle '不留空行' $true
     Invoke-Reader Apply
     $copy=[Activator]::CreateInstance($type,@("$folder\state.xml"))
     try{
         $saved=$type.GetField('opt',36).GetValue($copy)
-        Check ($saved.不留空行 -and !$saved.自动换行 -and $saved.FontOutlineWidth -eq 0.01 -and $saved.透明度滚轮步长 -eq 2.5 -and $saved.进度条位置 -eq '上' -and $saved.进度条方向 -eq '从右到左' -and $saved.背景跟随文字透明度 -and $saved.进度条跟随文字透明度 -and $saved.擦除线跟随文字透明度 -and $saved.FontOutlineFollowText -and $saved.FontShadowFollowText -and $saved.阅读边框跟随文字透明度 -and !$saved.留白同步调整 -and $saved.上留白 -eq 10 -and $saved.下留白 -eq 11 -and $saved.左留白 -eq 12 -and $saved.右留白 -eq 13 -and $saved.四周留白 -eq 10 -and $saved.折叠面板状态 -match '下划线') '新设置保存重载一致'
+        Check ($saved.不留空行 -and !$saved.自动换行 -and $saved.FontOutlineWidth -eq 0.01 -and $saved.透明度滚轮步长 -eq 2.5 -and $saved.进度条位置 -eq '上' -and $saved.进度条方向 -eq '从右到左' -and $saved.背景跟随文字透明度 -and $saved.进度条跟随文字透明度 -and $saved.擦除线跟随文字透明度 -and $saved.FontOutlineFollowText -and $saved.FontShadowFollowText -and $saved.阅读边框跟随文字透明度 -and !$saved.留白同步调整 -and $saved.上留白 -eq 10 -and $saved.下留白 -eq 11 -and $saved.左留白 -eq 12 -and $saved.右留白 -eq 13 -and $saved.四周留白 -eq 10 -and $saved.折叠面板状态 -match '下划线' -and $saved.边框隐藏常显 -and $saved.隐藏常显模式 -eq '主界面像素' -and $saved.隐藏常显图片区域 -eq '0.1,0.2,0.3,0.4' -and $saved.隐藏常显图片大小 -eq 123.45 -and $saved.隐藏常显图片裁剪 -eq '0.5,0,0.5,1' -and $saved.隐藏常显像素 -eq '0.25,0.75;0.5,0.5' -and $saved.隐藏常显像素粗细 -eq 6 -and $saved.隐藏常显颜色.ToArgb() -eq [Drawing.Color]::FromArgb(1,2,3).ToArgb() -and $saved.隐藏常显不透明度 -eq 37 -and $saved.上一步 -eq $bothKey -and $saved.快捷命令 -match ('window-topmost='+([int]$sideKey))) '新设置保存重载一致'
     }finally{$copy.Dispose()}
 }finally{
     if($dialog){$dialog.Close()}

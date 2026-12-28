@@ -1,11 +1,28 @@
 ﻿using System;
 using System.Diagnostics;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 public enum TimeUnit { 毫秒, 秒, 分, 时 }
 public enum WheelScope { 关闭, 当前窗口, 全屏 }
+
+sealed class PickHintForm:Form
+{
+    public PickHintForm(string text)
+    {
+        FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;StartPosition=FormStartPosition.Manual;
+        BackColor=Color.FromArgb(42,42,42);ForeColor=Color.White;AutoScaleMode=AutoScaleMode.None;
+        Padding=new Padding(10,6,10,7);Font=new Font("Microsoft YaHei UI",9.5f);
+        var label=new Label{Text=text,AutoSize=true,ForeColor=Color.White,BackColor=Color.Transparent,MaximumSize=new Size(520,0)};
+        Controls.Add(label);AutoSize=true;Opacity=0.94;
+    }
+    protected override bool ShowWithoutActivation{get{return true;}}
+    protected override CreateParams CreateParams{
+        get{var cp=base.CreateParams;cp.ExStyle|=0x08000000|0x00000080|0x00000020;return cp;}
+    }
+}
 
 /// <summary>在独立消息线程上监听全局滚轮，避免界面线程繁忙时低级钩子超时失效。</summary>
 sealed class GlobalWheelHook
@@ -77,7 +94,13 @@ partial class Strip
     readonly Stopwatch hideClock = new Stopwatch(), closeClock = new Stopwatch();
     readonly Stopwatch wheelClock = new Stopwatch();
     long hideAfter, closeAfter;
-    bool hideFired, editing, previewOuter, previewPanel;
+    bool hideFired, editing, previewOuter, previewPanel, pickingHiddenPixels, paintingHiddenPixels, previewHiddenOverlay;
+    bool selectingHiddenImageArea;
+    Point hiddenImageAreaStart;
+    PickHintForm pickHintForm;
+    Timer hiddenOverlayPreviewTimer;
+    Point hiddenPaintLast;
+    Action hiddenPixelPickCompleted;
 
     static int Clamp(int value, int low, int high)
     {
@@ -100,6 +123,12 @@ partial class Strip
         p.滚轮间隔 = Math.Max(0,p.滚轮间隔);
         p.透明度滚轮步长=Math.Max(0.01,Math.Min(Int32.MaxValue,p.透明度滚轮步长));
         p.折叠面板状态=(p.折叠面板状态??"").Trim();
+        if(Array.IndexOf(new[]{"关闭","自定义图片","主界面像素"},p.隐藏常显模式??"")<0)p.隐藏常显模式="关闭";
+        p.隐藏常显图片=(p.隐藏常显图片??"").Trim();p.隐藏常显像素=(p.隐藏常显像素??"").Trim();
+        p.隐藏常显图片裁剪=(p.隐藏常显图片裁剪??"0,0,1,1").Trim();
+        p.隐藏常显图片区域=(p.隐藏常显图片区域??"0,0,1,1").Trim();p.隐藏常显图片大小=ClampDouble(p.隐藏常显图片大小,1,200);
+        p.隐藏常显像素粗细=ClampDouble(p.隐藏常显像素粗细,1,20);
+        p.隐藏常显不透明度=ClampDouble(p.隐藏常显不透明度,0,100);
         p.四周留白=ClampDouble(p.四周留白,0,100);
         p.上留白=ClampDouble(p.上留白,0,100);p.下留白=ClampDouble(p.下留白,0,100);
         p.左留白=ClampDouble(p.左留白,0,100);p.右留白=ClampDouble(p.右留白,0,100);
@@ -189,7 +218,7 @@ partial class Strip
         chrome.Start();
         systemTheme.Tick+=delegate{SyncSystemTheme();};
         systemTheme.Start();
-        Disposed += delegate { idle.Dispose(); cue.Dispose(); hover.Dispose(); chrome.Dispose(); systemTheme.Dispose(); wipeTimer.Dispose(); };
+        Disposed += delegate { idle.Dispose(); cue.Dispose(); hover.Dispose(); chrome.Dispose(); systemTheme.Dispose(); wipeTimer.Dispose();if(hiddenOverlayPreviewTimer!=null)hiddenOverlayPreviewTimer.Dispose();ClosePickHint(); };
     }
 
     void StartIdle()
@@ -269,22 +298,34 @@ partial class Strip
         Repaint();
     }
 
-    bool ContentHidden { get { return !editing && (userAwayHidden || (mouseAwayHidden && !previewOuter && !previewPanel)); } }
+    bool ContentHidden { get { return previewHiddenOverlay || (!editing && (userAwayHidden || (mouseAwayHidden && !previewOuter && !previewPanel))); } }
     void HideOnLeave()
     {
         if (!opt.鼠标移出隐藏正文 || userAwayHidden || mouseAwayHidden) return;
         mouseAwayHidden = true;
         Repaint();
     }
+    void PreviewHiddenOverlay(int milliseconds=1200)
+    {
+        if(hiddenOverlayPreviewTimer==null){
+            hiddenOverlayPreviewTimer=new Timer{Interval=milliseconds};
+            hiddenOverlayPreviewTimer.Tick+=delegate{hiddenOverlayPreviewTimer.Stop();previewHiddenOverlay=false;Repaint();};
+        }
+        hiddenOverlayPreviewTimer.Stop();hiddenOverlayPreviewTimer.Interval=Math.Max(100,milliseconds);previewHiddenOverlay=true;hiddenOverlayPreviewTimer.Start();Repaint();
+    }
+    void ClearHiddenOverlayPreview()
+    {
+        if(hiddenOverlayPreviewTimer!=null)hiddenOverlayPreviewTimer.Stop();previewHiddenOverlay=false;
+    }
 
     const int Transparent = 0x20;
     void SyncPointer()
     {
-        bool through = pass || (!editing && (userAwayHidden || mouseAwayHidden));
+        bool through = pass || previewHiddenOverlay || (!editing && (userAwayHidden || mouseAwayHidden));
         int style = GetWindowLong(Handle, -20);
         if (((style & Transparent) != 0) != through)
             SetWindowLong(Handle, -20, through ? style | Transparent : style & ~Transparent);
-        bool watch = mouseAwayHidden && !pass && !userAwayHidden && !editing;
+        bool watch = mouseAwayHidden && !pass && !userAwayHidden && !previewHiddenOverlay && !editing;
         if (watch && !hover.Enabled)
         {
             mouseLastPosition = PointToClient(Control.MousePosition);
@@ -299,7 +340,7 @@ partial class Strip
     volatile bool wheelHookReady;
     readonly int processId=Process.GetCurrentProcess().Id;
     bool OnGlobalWheel(int x,int y,int delta){
-        if(!wheelHookReady||(GetAsyncKeyState(0x11)&0x8000)!=0)return false;
+        if(!wheelHookReady||ContentHidden||pass||(GetAsyncKeyState(0x11)&0x8000)!=0)return false;
         IntPtr under=WindowFromPoint(new Point(x,y));
         if(under!=IntPtr.Zero){uint pid;GetWindowThreadProcessId(under,out pid);if(pid==(uint)processId)return false;}
         try{BeginInvoke(new Action(delegate{if(wheelHookReady)TryWheelTurn(delta,true);}));}catch{return false;}
@@ -412,6 +453,12 @@ partial class Strip
         };
         MouseDown += (s, e) =>
         {
+            if(selectingHiddenImageArea&&e.Button==MouseButtons.Left){
+                Focus();hiddenImageAreaStart=e.Location;Capture=true;SetHiddenImageArea(hiddenImageAreaStart,e.Location);MovePickHint();return;
+            }
+            if(pickingHiddenPixels&&e.Button==MouseButtons.Left){
+                Focus();paintingHiddenPixels=true;hiddenPaintLast=e.Location;Capture=true;AddHiddenOverlayPixel(e.Location);return;
+            }
             if (e.Button != MouseButtons.Left || ContentHidden || pass) return;
             Focus();
             if(opt.翻页方式==TurnMode.擦除&&WipeLineHit(e.Location)){dragging=true;draggingWipe=true;Capture=true;Cursor=WipeHorizontal?Cursors.SizeWE:Cursors.SizeNS;return;}
@@ -426,6 +473,16 @@ partial class Strip
         };
         MouseMove += (s, e) =>
         {
+            if(selectingHiddenImageArea){
+                if(Capture&&(Control.MouseButtons&MouseButtons.Left)!=0)SetHiddenImageArea(hiddenImageAreaStart,e.Location);
+                MovePickHint();return;
+            }
+            if(pickingHiddenPixels&&paintingHiddenPixels){
+                if((Control.MouseButtons&MouseButtons.Left)!=0){AddHiddenOverlayLine(hiddenPaintLast,e.Location);hiddenPaintLast=e.Location;}
+                MovePickHint();
+                return;
+            }
+            if(pickingHiddenPixels)MovePickHint();
             if (!dragging) { Cursor = WipeLineHit(e.Location) ? (WipeHorizontal?Cursors.SizeWE:Cursors.SizeNS) : EdgeCursor(ResizeEdges(e.Location)); return; }
             if(draggingWipe){DragWipeLine(e.Location);return;}
             if (e.Button != MouseButtons.Left) return;
@@ -435,8 +492,90 @@ partial class Strip
                 Location = new Point(initialBounds.X + dx, initialBounds.Y + dy);
             else ResizePanel(dx, dy);
         };
-        MouseUp += delegate { EndDrag(); };
-        MouseCaptureChanged += delegate { if (!Capture) EndDrag(); };
+        MouseUp += delegate {
+            if(selectingHiddenImageArea){if(Capture)Capture=false;return;}
+            if(pickingHiddenPixels&&paintingHiddenPixels){paintingHiddenPixels=false;if(Capture)Capture=false;return;}
+            EndDrag();
+        };
+        MouseCaptureChanged += delegate {
+            if(selectingHiddenImageArea){return;}
+            if(pickingHiddenPixels&&paintingHiddenPixels){if(!Capture)paintingHiddenPixels=false;return;}
+            if (!Capture) EndDrag();
+        };
+    }
+    void BeginHiddenPixelPicking(Action completed)
+    {
+        pickingHiddenPixels=true;hiddenPixelPickCompleted=completed;
+        ShowPickHint("像素选择中：按住左键拖动划选，右键或 Esc 结束");
+        if(!Visible)Show();Activate();Focus();Cursor=Cursors.Cross;MovePickHint();
+    }
+    void BeginHiddenImageAreaSelection(Action completed)
+    {
+        selectingHiddenImageArea=true;hiddenPixelPickCompleted=completed;
+        ShowPickHint("图片区域：按住左键框选显示区域，右键或 Esc 结束");
+        if(!Visible)Show();Activate();Focus();Cursor=Cursors.Cross;MovePickHint();
+    }
+    void ShowPickHint(string text)
+    {
+        if(pickHintForm!=null){pickHintForm.Close();pickHintForm.Dispose();}
+        pickHintForm=new PickHintForm(text);pickHintForm.Show();MovePickHint();
+    }
+    void MovePickHint()
+    {
+        if(pickHintForm==null||pickHintForm.IsDisposed)return;
+        Point cursor=Control.MousePosition;Rectangle area=Screen.FromPoint(cursor).WorkingArea;
+        int width=Math.Max(40,pickHintForm.Width),height=Math.Max(24,pickHintForm.Height);
+        int x=cursor.X+18;if(x+width>area.Right)x=cursor.X-width-18;
+        int y=cursor.Y+20;if(y+height>area.Bottom)y=cursor.Y-height-18;
+        pickHintForm.Location=new Point(Math.Max(area.Left,x),Math.Max(area.Top,y));
+    }
+    void ClosePickHint()
+    {
+        if(pickHintForm==null)return;
+        try{pickHintForm.Close();pickHintForm.Dispose();}catch{}finally{pickHintForm=null;}
+    }
+    void FinishHiddenPixelPicking()
+    {
+        if(!pickingHiddenPixels&&!selectingHiddenImageArea)return;
+        paintingHiddenPixels=false;if(Capture)Capture=false;
+        pickingHiddenPixels=false;selectingHiddenImageArea=false;Cursor=Cursors.Default;ClosePickHint();
+        Action completed=hiddenPixelPickCompleted;hiddenPixelPickCompleted=null;
+        if(completed!=null)completed();
+    }
+    void AddHiddenOverlayPixel(Point point)
+    {
+        AddHiddenOverlayLine(point,point);
+    }
+    void AddHiddenOverlayLine(Point from,Point to)
+    {
+        if(ClientSize.Width<=0||ClientSize.Height<=0)return;
+        int w=ClientSize.Width,h=ClientSize.Height;
+        var covered=new HashSet<string>();
+        foreach(var existing in HiddenOverlayPoints())covered.Add(Math.Max(0,Math.Min(w-1,(int)Math.Round(existing.X*w)))+","+Math.Max(0,Math.Min(h-1,(int)Math.Round(existing.Y*h))));
+        var added=new List<string>();int steps=Math.Max(Math.Abs(to.X-from.X),Math.Abs(to.Y-from.Y));
+        for(int step=0;step<=steps;step++){
+            int px=steps==0?to.X:(int)Math.Round(from.X+(to.X-from.X)*(step/(double)steps));
+            int py=steps==0?to.Y:(int)Math.Round(from.Y+(to.Y-from.Y)*(step/(double)steps));
+            px=Math.Max(0,Math.Min(w-1,px));py=Math.Max(0,Math.Min(h-1,py));
+            string pixel=px+","+py;if(!covered.Add(pixel))continue;
+            double x=px/(double)w,y=py/(double)h;
+            added.Add(x.ToString("0.######",System.Globalization.CultureInfo.InvariantCulture)+","+y.ToString("0.######",System.Globalization.CultureInfo.InvariantCulture));
+        }
+        if(added.Count==0)return;
+        string encoded=String.Join(";",added.ToArray());
+        opt.隐藏常显像素=String.IsNullOrEmpty(opt.隐藏常显像素)?encoded:opt.隐藏常显像素+";"+encoded;
+        opt.隐藏常显模式="主界面像素";hiddenPointsKey=null;Repaint();
+    }
+    void SetHiddenImageArea(Point from,Point to)
+    {
+        if(ClientSize.Width<=0||ClientSize.Height<=0)return;
+        int x1=Math.Max(0,Math.Min(ClientSize.Width-1,from.X)),x2=Math.Max(0,Math.Min(ClientSize.Width-1,to.X));
+        int y1=Math.Max(0,Math.Min(ClientSize.Height-1,from.Y)),y2=Math.Max(0,Math.Min(ClientSize.Height-1,to.Y));
+        int left=Math.Min(x1,x2),top=Math.Min(y1,y2),right=Math.Max(x1,x2),bottom=Math.Max(y1,y2);
+        double x=left/(double)ClientSize.Width,y=top/(double)ClientSize.Height,w=Math.Max(1,right-left+1)/(double)ClientSize.Width,h=Math.Max(1,bottom-top+1)/(double)ClientSize.Height;
+        var culture=System.Globalization.CultureInfo.InvariantCulture;
+        opt.隐藏常显图片区域=String.Join(",",new[]{x.ToString("0.######",culture),y.ToString("0.######",culture),w.ToString("0.######",culture),h.ToString("0.######",culture)});
+        opt.隐藏常显模式="自定义图片";Repaint();
     }
 
     void ResizePanel(int dx, int dy)

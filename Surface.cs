@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Text.RegularExpressions;
@@ -43,6 +44,71 @@ partial class Strip {
  [DllImport("user32.dll",SetLastError=true)]static extern bool UpdateLayeredWindow(IntPtr window,IntPtr dest,ref Point at,ref Size size,IntPtr source,ref Point origin,int key,ref uint blend,int flags);
  protected override CreateParams CreateParams{get{var c=base.CreateParams;c.ExStyle|=0x80000;return c;}}
  static M.SolidColorBrush Ink(Color c,double alpha){alpha=Math.Max(0,Math.Min(100,alpha));return new M.SolidColorBrush(M.Color.FromArgb((byte)Math.Round(alpha*2.55),c.R,c.G,c.B));}
+ M.ImageSource hiddenOverlayImage,hiddenOverlayCroppedImage;string hiddenOverlayImagePath,hiddenOverlayCropKey;
+ string hiddenPointsKey;List<W.Point> hiddenPointsCache;
+ void UpdateHiddenOverlayImage()
+ {
+  string path=opt.隐藏常显模式=="自定义图片"?(opt.隐藏常显图片??""):"";
+  if(String.Equals(path,hiddenOverlayImagePath,StringComparison.OrdinalIgnoreCase))return;
+  hiddenOverlayImage=hiddenOverlayCroppedImage=null;hiddenOverlayImagePath=path;hiddenOverlayCropKey=null;
+  if(path.Length==0||!File.Exists(path))return;
+  try{
+   var bitmap=new System.Windows.Media.Imaging.BitmapImage();bitmap.BeginInit();bitmap.CacheOption=System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+   bitmap.UriSource=new Uri(path,UriKind.Absolute);bitmap.EndInit();bitmap.Freeze();hiddenOverlayImage=bitmap;
+  }catch{hiddenOverlayImage=null;}
+ }
+ List<W.Point> HiddenOverlayPoints()
+ {
+  string key=opt.隐藏常显像素??"";
+  if(key==hiddenPointsKey&&hiddenPointsCache!=null)return hiddenPointsCache;
+  hiddenPointsKey=key;hiddenPointsCache=new List<W.Point>();
+  foreach(string pair in key.Split(new[]{';'},StringSplitOptions.RemoveEmptyEntries)){
+   string[] part=pair.Split(',');double x,y;
+   if(part.Length==2&&Double.TryParse(part[0],NumberStyles.Float,CultureInfo.InvariantCulture,out x)&&Double.TryParse(part[1],NumberStyles.Float,CultureInfo.InvariantCulture,out y))
+    hiddenPointsCache.Add(new W.Point(Math.Max(0,Math.Min(1,x)),Math.Max(0,Math.Min(1,y))));
+  }
+  return hiddenPointsCache;
+ }
+ W.Rect HiddenImageArea(int w,int h)
+ {
+  double x=0,y=0,rw=1,rh=1;string[] part=(opt.隐藏常显图片区域??"").Split(',');
+  if(part.Length==4){Double.TryParse(part[0],NumberStyles.Float,CultureInfo.InvariantCulture,out x);Double.TryParse(part[1],NumberStyles.Float,CultureInfo.InvariantCulture,out y);Double.TryParse(part[2],NumberStyles.Float,CultureInfo.InvariantCulture,out rw);Double.TryParse(part[3],NumberStyles.Float,CultureInfo.InvariantCulture,out rh);}
+  x=Math.Max(0,Math.Min(1,x));y=Math.Max(0,Math.Min(1,y));rw=Math.Max(0.001,Math.Min(1-x,rw));rh=Math.Max(0.001,Math.Min(1-y,rh));
+  return new W.Rect(x*w,y*h,Math.Max(1,rw*w),Math.Max(1,rh*h));
+ }
+ void DrawHiddenOverlayImage(M.DrawingContext d,double opacity,int w,int h)
+ {
+  if(hiddenOverlayImage==null||opacity<=0)return;
+  W.Rect area=HiddenImageArea(w,h);
+  string cropKey=opt.隐藏常显图片裁剪??"0,0,1,1";
+  double cx=0,cy=0,cw=1,ch=1;string[] crop=cropKey.Split(',');
+  if(crop.Length==4){Double.TryParse(crop[0],NumberStyles.Float,CultureInfo.InvariantCulture,out cx);Double.TryParse(crop[1],NumberStyles.Float,CultureInfo.InvariantCulture,out cy);Double.TryParse(crop[2],NumberStyles.Float,CultureInfo.InvariantCulture,out cw);Double.TryParse(crop[3],NumberStyles.Float,CultureInfo.InvariantCulture,out ch);}
+  cx=Math.Max(0,Math.Min(1,cx));cy=Math.Max(0,Math.Min(1,cy));cw=Math.Max(0.001,Math.Min(1-cx,cw));ch=Math.Max(0.001,Math.Min(1-cy,ch));
+  if(hiddenOverlayCroppedImage==null||hiddenOverlayCropKey!=cropKey){
+   var bitmap=hiddenOverlayImage as BitmapSource;
+   if(bitmap==null)return;
+   int x=(int)Math.Floor(bitmap.PixelWidth*cx),y=(int)Math.Floor(bitmap.PixelHeight*cy);
+   int width=Math.Max(1,Math.Min(bitmap.PixelWidth-x,(int)Math.Ceiling(bitmap.PixelWidth*cw)));
+   int height=Math.Max(1,Math.Min(bitmap.PixelHeight-y,(int)Math.Ceiling(bitmap.PixelHeight*ch)));
+   var cropped=new CroppedBitmap(bitmap,new W.Int32Rect(x,y,width,height));cropped.Freeze();
+   hiddenOverlayCroppedImage=cropped;hiddenOverlayCropKey=cropKey;
+  }
+  double baseScale=Math.Min(area.Width/Math.Max(1,hiddenOverlayCroppedImage.Width),area.Height/Math.Max(1,hiddenOverlayCroppedImage.Height));
+  double scale=baseScale*Math.Max(1,Math.Min(200,opt.隐藏常显图片大小))/100.0;
+  double iw=hiddenOverlayCroppedImage.Width*scale,ih=hiddenOverlayCroppedImage.Height*scale;
+  d.PushClip(new M.RectangleGeometry(area));d.PushOpacity(opacity/100.0);
+  d.DrawImage(hiddenOverlayCroppedImage,new W.Rect(area.X+(area.Width-iw)/2,area.Y+(area.Height-ih)/2,iw,ih));
+  d.Pop();d.Pop();
+ }
+ bool HasHiddenOverlayArtwork
+ {
+  get{
+   if(opt.隐藏常显模式=="自定义图片")return hiddenOverlayImage!=null;
+   if(opt.隐藏常显模式=="主界面像素")return HiddenOverlayPoints().Count>0;
+   return false;
+  }
+ }
+ bool HasPersistentHiddenVisual{get{return (opt.阅读边框&&opt.边框隐藏常显)||HasHiddenOverlayArtwork;}}
  double OpacityValue(bool followsText,double independent){return Math.Max(0,Math.Min(100,followsText?opt.文字不透明度:independent));}
  M.FontFamily renderFontFamily;string renderFontKey;
  M.FontFamily RenderFamily()
@@ -455,10 +521,11 @@ partial class Strip {
  var accent=Ink(opt.高亮色,opt.文字不透明度);
  using(var d=visual.RenderOpen()){
  bool hidden=ContentHidden;
+ bool persistentHidden=hidden&&HasPersistentHiddenVisual;
  // The outer ring uses one near-white alpha step: invisible for mouse hit testing,
  // without introducing a black premultiplied edge around the panel.
  var clear=new M.SolidColorBrush(M.Color.FromArgb(1,255,255,255));
- if(!hidden)d.DrawRectangle(clear,null,new W.Rect(0,0,w,h));
+ if(!hidden||persistentHidden)d.DrawRectangle(clear,null,new W.Rect(0,0,w,h));
  int ml=Math.Max(0,marginLeft),mt=Math.Max(0,marginTop),mr=Math.Max(0,marginRight),mb=Math.Max(0,marginBottom);
  int panelW=Math.Max(1,w-ml-mr),panelH=Math.Max(1,h-mt-mb);
  int textW=Math.Max(1,panelW-padLeft-padRight),textH=Math.Max(1,panelH-padTop-padBottom);
@@ -467,6 +534,20 @@ partial class Strip {
  var bg=backgroundAlpha<=0?clear:Ink(opt.背景色,backgroundAlpha);
  double radius=Math.Max(0,Math.Min(opt.圆角半径,Math.Min(panelW,panelH)/2.0));
  if(!hidden)d.DrawGeometry(bg,null,new M.RectangleGeometry(new W.Rect(ml,mt,panelW,panelH),radius,radius));
+ if(persistentHidden){
+  double overlayAlpha=Math.Max(0,Math.Min(100,opt.隐藏常显不透明度));
+  if(opt.隐藏常显模式=="自定义图片"&&hiddenOverlayImage!=null){
+   DrawHiddenOverlayImage(d,overlayAlpha,w,h);
+  }else if(opt.隐藏常显模式=="主界面像素"){
+   M.Brush pixelBrush=Ink(opt.隐藏常显颜色,overlayAlpha);
+   double pixelSize=Math.Max(1,Math.Min(20,opt.隐藏常显像素粗细));
+   foreach(W.Point point in HiddenOverlayPoints())d.DrawRectangle(pixelBrush,null,new W.Rect(point.X*w-(pixelSize-1)/2,point.Y*h-(pixelSize-1)/2,pixelSize,pixelSize));
+  }
+  if(opt.阅读边框&&opt.边框隐藏常显){
+   double hiddenBorderAlpha=OpacityValue(opt.阅读边框跟随文字透明度,opt.阅读边框不透明度);
+   if(hiddenBorderAlpha>0)DrawFrame(d,ml,mt,panelW,panelH,radius,Math.Max(0,opt.阅读边框高度),opt.阅读边框颜色,hiddenBorderAlpha);
+  }
+ }
  if(!hidden){
  if(opt.阅读边框){
   double borderAlpha=OpacityValue(opt.阅读边框跟随文字透明度,opt.阅读边框不透明度);
@@ -530,6 +611,16 @@ partial class Strip {
    d.DrawRoundedRectangle(Ink(opt.进度条颜色,alpha),null,fill,thickness/2,thickness/2);
   }
  }
+ }
+ if(!hidden&&pickingHiddenPixels){
+  M.Brush pickBrush=Ink(opt.隐藏常显颜色,opt.隐藏常显不透明度);
+  double pixelSize=Math.Max(1,Math.Min(20,opt.隐藏常显像素粗细));
+  foreach(W.Point point in HiddenOverlayPoints())d.DrawRectangle(pickBrush,null,new W.Rect(point.X*w-(pixelSize-1)/2,point.Y*h-(pixelSize-1)/2,pixelSize,pixelSize));
+ }
+ if(!hidden&&selectingHiddenImageArea){
+  DrawHiddenOverlayImage(d,100,w,h);
+  W.Rect area=HiddenImageArea(w,h);
+  d.DrawRectangle(null,new M.Pen(Ink(opt.高亮色,100),1.5),new W.Rect(area.X+0.75,area.Y+0.75,Math.Max(1,area.Width-1.5),Math.Max(1,area.Height-1.5)));
  }
  if(!userAwayHidden){
  if(previewOuter)DrawFrame(d,0,0,w,h,0,1,Color.Red);

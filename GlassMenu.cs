@@ -421,6 +421,7 @@ partial class Strip
         {
             if(shortcutCaptureId!=null)EndShortcutCapture();
             shortcutCaptureId=commandId;shortcutCaptureHint=hintLabel;shortcutCaptureCap=hintCap;
+            shortcutMouseMask=0;
             liveStatus.Text="请按新快捷键…（Esc 取消）";liveStatus.Foreground=Ui.Accent;
             if(hintCap!=null)hintCap.SetCapturing(true);
             else{
@@ -432,6 +433,7 @@ partial class Strip
         void EndShortcutCapture()
         {
             shortcutCaptureId=null;shortcutCaptureHint=null;shortcutCaptureCap=null;
+            shortcutMouseMask=0;
             liveStatus.Text="实时生效 · 自动保存";liveStatus.Foreground=Ui.FgFaint;
             RefreshShortcutHints();
         }
@@ -460,9 +462,40 @@ partial class Strip
             if((modifiers&System.Windows.Input.ModifierKeys.Alt)!=0)data|=Forms.Keys.Alt;
             if((modifiers&System.Windows.Input.ModifierKeys.Shift)!=0)data|=Forms.Keys.Shift;
             if((data&Forms.Keys.KeyCode)==Forms.Keys.None)return;
+            if(shortcutMouseMask!=0)data=MakeMouseShortcut(data,shortcutMouseMask);
             string conflict=reader.ShortcutConflict(Draft,commandId,data);
             if(conflict!=null){liveStatus.Text="该快捷键已被占用，请重新按下";liveStatus.Foreground=Ui.Accent;return;}
             reader.SetCommandShortcut(Draft,commandId,data);
+            Preview();EndShortcutCapture();
+        }
+        static int ShortcutMouseBit(MouseButton button)
+        {
+            return button==MouseButton.Left?1:button==MouseButton.Right?2:button==MouseButton.Middle?4:button==MouseButton.XButton1?8:button==MouseButton.XButton2?16:0;
+        }
+        void ShortcutCaptureMouseDown(object sender,MouseButtonEventArgs e)
+        {
+            if(shortcutCaptureId==null)return;
+            int bit=ShortcutMouseBit(e.ChangedButton);if(bit==0)return;
+            shortcutMouseMask|=bit;e.Handled=true;
+            liveStatus.Text="松开鼠标完成组合，也可再加键盘键或修饰键";liveStatus.Foreground=Ui.Accent;
+        }
+        void ShortcutCaptureMouseUp(object sender,MouseButtonEventArgs e)
+        {
+            if(shortcutCaptureId==null)return;
+            int bit=ShortcutMouseBit(e.ChangedButton);if(bit==0)return;
+            int completed=shortcutMouseMask;shortcutMouseMask&=~bit;
+            if(completed==0)return;
+            e.Handled=true;
+            Forms.Keys modifiers=Forms.Keys.None;
+            System.Windows.Input.ModifierKeys current=Keyboard.Modifiers;
+            if((current&System.Windows.Input.ModifierKeys.Control)!=0)modifiers|=Forms.Keys.Control;
+            if((current&System.Windows.Input.ModifierKeys.Alt)!=0)modifiers|=Forms.Keys.Alt;
+            if((current&System.Windows.Input.ModifierKeys.Shift)!=0)modifiers|=Forms.Keys.Shift;
+            Forms.Keys data=MakeMouseShortcut(modifiers,completed);
+            if(IsUnsupportedStandaloneMouseShortcut(data)){liveStatus.Text="左键或右键不能单独作为快捷键，请组合其它键";liveStatus.Foreground=Ui.Accent;return;}
+            string conflict=reader.ShortcutConflict(Draft,shortcutCaptureId,data);
+            if(conflict!=null){liveStatus.Text="该快捷键已被占用，请重新按下";liveStatus.Foreground=Ui.Accent;return;}
+            string commandId=shortcutCaptureId;reader.SetCommandShortcut(Draft,commandId,data);
             Preview();EndShortcutCapture();
         }
         void ReadPage(StackPanel page)

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.ComponentModel;
 using System.Globalization;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -70,7 +71,7 @@ partial class Strip
                 mouseOver=Bounds.Contains(Forms.Control.MousePosition);
                 if (opt.翻页方式 == original.翻页方式) pixelOffset = oldPixel;
                 ApplyPreferences(true);
-                if(restoreHidden){if(Capture)Capture=false;Hide();}
+                if(restoreHidden){if(Capture)Capture=false;if(HasPersistentHiddenVisual)Repaint();else Hide();}
             }
             finally
             {
@@ -122,7 +123,9 @@ partial class Strip
         readonly StackPanel host=new StackPanel();
         TextBlock liveStatus,shortcutCaptureHint;KeyCap shortcutCaptureCap;
         string shortcutCaptureId;
+        int shortcutMouseMask,keyRowMouseMask;
         bool preserveReadingHeight=true;
+        string previewHiddenImageKey;
         readonly HashSet<string> collapsedGroups=new HashSet<string>();
         readonly Dictionary<string,double> minimums=new Dictionary<string,double>();
         readonly Dictionary<string,int> maximums=new Dictionary<string,int>();
@@ -167,6 +170,9 @@ partial class Strip
             { "进度条不透明度", new[] { 0, 100 } },
             { "阅读边框高度", new[] { 1, 12 } },
             { "阅读边框不透明度", new[] { 0, 100 } }
+            ,{ "隐藏常显不透明度", new[] { 0, 100 } }
+            ,{ "隐藏常显像素粗细", new[] { 1, 20 } }
+            ,{ "隐藏常显图片大小", new[] { 1, 200 } }
         };
         // Short feature hints live on hover; pages no longer repeat long help paragraphs.
         static readonly Dictionary<string,string> FieldHints=new Dictionary<string,string>{
@@ -180,8 +186,9 @@ partial class Strip
             {"FontOutline","开启或关闭全部文字描边。"},{"FontOutlineWidth","描边线条宽度，最小 0.01 px。"},{"FontOutlineOpacity","描边的独立不透明度；可跟随文字透明度。"},{"FontOutlineColor","描边颜色。"},
             {"FontShadow","开启或关闭全部文字阴影。"},{"FontShadowOffset","阴影相对文字的偏移，最小 0.01 px。"},{"FontShadowOpacity","阴影的独立不透明度；可跟随文字透明度。"},{"FontShadowColor","阴影颜色。"},
             {"上边距","正文上方的文字效果留白。"},{"下边距","正文下方的文字效果留白。"},{"左边距","正文左侧的文字效果留白。"},{"右边距","正文右侧的文字效果留白。"},
+            {"隐藏常显模式","主界面隐藏后常显的内容：关闭、自定义图片或主界面像素。"},{"隐藏常显图片","自定义图片路径；主界面隐藏后按所选区域和大小显示。"},{"隐藏常显图片区域","图片显示区域的左、上、宽、高百分比；可在主界面框选并逐项微调。"},{"隐藏常显图片大小","图片在所选显示区域内的缩放大小，范围1%至200%。"},{"隐藏常显像素","从主界面按住左键拖动，像画线一样选择需要常显的像素。"},{"隐藏常显像素粗细","主界面像素常显时的方块粗细，范围1至20 px。"},{"隐藏常显颜色","主界面像素常显时统一使用的颜色。"},{"隐藏常显不透明度","隐藏后自定义图片或主界面像素的不透明度。"},
             {"宽度","阅读面板中正文的排版宽度。"},{"显示行数","正文显示高度；最低为一行。"},{"四周留白","同步模式下统一设置四边透明感应留白。"},{"上留白","正文面板上方的透明感应留白。"},{"下留白","正文面板下方的透明感应留白。"},{"左留白","正文面板左侧的透明感应留白。"},{"右留白","正文面板右侧的透明感应留白。"},
-            {"阅读边框","开启或关闭正文区域的背景边框线。"},{"阅读边框高度","背景边框线的线条粗细。"},{"阅读边框颜色","背景边框线的颜色。"},{"阅读边框不透明度","背景边框线的独立不透明度；可跟随文字透明度。"},
+            {"阅读边框","开启或关闭正文区域的背景边框线。"},{"阅读边框高度","背景边框线的线条粗细。"},{"阅读边框颜色","背景边框线的颜色。"},{"阅读边框不透明度","背景边框线的独立不透明度；可跟随文字透明度。"},{"边框隐藏常显","主界面隐藏后仍保留并显示背景边框线。"},
             {"显示进度条","开启或关闭阅读进度条。"},{"进度条位置","进度条贴近面板的上、下、左或右侧。"},{"进度条方向","进度条从起点向终点增长的方向。"},
             {"进度条高度","进度条的线条粗细。"},{"进度条颜色","进度条颜色。"},{"进度条不透明度","进度条的独立不透明度；可跟随文字透明度。"},
             {"显示页眉","开启或关闭页眉。"},{"显示页脚","开启或关闭页脚。"},
@@ -202,7 +209,7 @@ partial class Strip
         };
         static readonly Dictionary<string,string> GroupHints=new Dictionary<string,string>{
             {"文字","字体、字号、行距与段落排版。"},{"下划线","下划线的样式、粗细、间隔、颜色、透明度和位置。"},{"字体描边","文字描边的开关、宽度、不透明度和颜色。"},{"字体阴影","文字阴影的开关、偏移、不透明度和颜色。"},{"内容边距（像素）","给文字特效留出空间；输入框上滚轮每次调整 1 px。"},
-            {"正文区域","正文尺寸、背景边框，以及内容边距、进度条和启动边线提示。"},{"进度条","可放在四边并按正反方向增长，自动避开正文。"},{"页眉与页脚","六个槽位可独立显示内容；长按槽位设置字体样式。"},
+            {"正文区域","正文尺寸、背景边框，以及隐藏后常显、内容边距、进度条和启动边线提示。"},{"隐藏后常显","主界面隐藏后保持显示的边框线、自定义图片或主界面像素。"},{"进度条","可放在四边并按正反方向增长，自动避开正文。"},{"页眉与页脚","六个槽位可独立显示内容；长按槽位设置字体样式。"},
             {"启动边线提示","启动时沿面板边框循环播放的两色亮线。"},{"阅读键","点击键帽后按新快捷键；清除或取消见悬浮提示。"},{"全局","两列显示全局按钮；长按任意按钮设置快捷键。"},
             {"翻页与自动翻页","手动与自动参数分别保存；数字越小翻动越快。"},{"鼠标移出隐藏窗口","移入显示、移出隐藏和双击行为。"},{"未翻页计时隐藏","自动隐藏与自动关闭独立计时，0 为关闭。"},
             {"托盘","设置托盘图标、标题和右键菜单项目。"},{"隐私","阻止截图或录屏获取阅读窗口。"},{"自定义朗读配置","本地系统语音、语速、音量、音调和停顿。"},
@@ -268,6 +275,7 @@ partial class Strip
         {
             reader=owner;
             Draft=data;
+            previewHiddenImageKey=HiddenImagePreviewKey(Draft);
             foreach(string title in (Draft.折叠面板状态??"").Split(new[]{'|'},StringSplitOptions.RemoveEmptyEntries))collapsedGroups.Add(title);
             playActive=playing;
             talkActive=talking;
@@ -302,6 +310,8 @@ partial class Strip
             borderDelay.Tick+=delegate{if(Forms.Control.MouseButtons==Forms.MouseButtons.None)ClearBorder();};
             Dialog.Closed+=delegate{borderDelay.Dispose();};
             Dialog.PreviewKeyDown+=ShortcutCaptureKey;
+            Dialog.PreviewMouseDown+=ShortcutCaptureMouseDown;
+            Dialog.PreviewMouseUp+=ShortcutCaptureMouseUp;
             ResolveThemePreference(Draft);
             ApplyDraftTheme();
             Build();
@@ -363,7 +373,11 @@ partial class Strip
             SyncWhitespaceControls();
             if(preserveReadingHeight&&Draft.阅读高度<=0&&(Draft.行高!=reader.opt.行高||Draft.行间距!=reader.opt.行间距))Draft.阅读高度=reader.TextHeight;
             reader.opt=Draft;ApplyDraftTheme();reader.ApplyPreferences(true);
+            string imageKey=HiddenImagePreviewKey(Draft);
+            if(imageKey!=previewHiddenImageKey&&Draft.隐藏常显模式=="自定义图片"&&File.Exists(Draft.隐藏常显图片??""))reader.PreviewHiddenOverlay(1200);
+            previewHiddenImageKey=imageKey;
         }
+        static string HiddenImagePreviewKey(Preferences p){return (p.隐藏常显模式??"")+"|"+(p.隐藏常显图片??"")+"|"+(p.隐藏常显图片区域??"")+"|"+(p.隐藏常显图片大小.ToString("0.####",CultureInfo.InvariantCulture))+"|"+(p.隐藏常显图片裁剪??"");}
         void SyncWhitespaceControls()
         {
             string[] keys={"四周留白","上留白","下留白","左留白","右留白"};
@@ -457,7 +471,14 @@ partial class Strip
             foreach(string key in new[]{"边线高度","边线长度","循环间隔","边线颜色一","边线颜色二","边线时长"})Enable(key,Draft.启动边线);
             bool underline=!String.IsNullOrEmpty(Draft.下划线样式)&&Draft.下划线样式!="无";
             foreach(string key in new[]{"下划线高度","下划线间隔","下划线颜色","下划线不透明度","下划线距离"})Enable(key,underline);
-            foreach(string key in new[]{"阅读边框高度","阅读边框颜色","阅读边框不透明度"})Enable(key,Draft.阅读边框);
+            foreach(string key in new[]{"阅读边框高度","阅读边框颜色","阅读边框不透明度","边框隐藏常显"})Enable(key,Draft.阅读边框);
+            Enable("隐藏常显图片",Draft.隐藏常显模式=="自定义图片");
+            Enable("隐藏常显图片区域",Draft.隐藏常显模式=="自定义图片");
+            Enable("隐藏常显图片大小",Draft.隐藏常显模式=="自定义图片");
+            Enable("隐藏常显像素",Draft.隐藏常显模式=="主界面像素");
+            Enable("隐藏常显颜色",Draft.隐藏常显模式=="主界面像素");
+            Enable("隐藏常显像素粗细",Draft.隐藏常显模式=="主界面像素");
+            Enable("隐藏常显不透明度",Draft.隐藏常显模式!="关闭");
             Enable("鼠标移入按键",Draft.鼠标移出隐藏正文);
             Enable("MouseRevealButton",Draft.鼠标移出隐藏正文&&Draft.鼠标移入按键=="MouseButton");
             Enable("滚轮间隔",Draft.滚轮控制!=WheelScope.关闭);
@@ -514,6 +535,7 @@ partial class Strip
                 pads.Children.Add(ReaderPanel.Row(side,input,21));
             }
             var readingSections=new StackPanel();
+            Group(readingSections,"隐藏后常显",HiddenOverlayRows());
             Group(readingSections,"内容边距（像素）",pads);
             var outerMargins=new StackPanel();
             outerMargins.Children.Add(Slider("四周留白","四周透明留白","px","留白同步调整","同步调整"));
@@ -522,7 +544,8 @@ partial class Strip
                 Slider("显示行数","正文高度","行"),outerMargins,
                 Switch("阅读边框","背景边框线"),Slider("阅读边框高度","边框高度","px"),
                 Palette("阅读边框颜色","边框颜色","#5B9BFF #FFFFFF #000000 #EF4444 #F97316 #22C55E #8B5CF6"),
-                Slider("阅读边框不透明度","不透明度","%","阅读边框跟随文字透明度","跟随文字透明度"),readingSections);
+                Slider("阅读边框不透明度","不透明度","%","阅读边框跟随文字透明度","跟随文字透明度"),
+                readingSections);
             string[] progressPositions={"上","下","左","右"};
             string[] progressDirections=Draft.进度条位置=="左"||Draft.进度条位置=="右"?new[]{"从上到下","从下到上"}:new[]{"从左到右","从右到左"};
             Group(readingSections,"进度条",Switch("显示进度条","显示进度条"),
@@ -1139,7 +1162,7 @@ partial class Strip
         {
             KeyCap cap=null;bool recording=false;
             Action begin=delegate{
-                recording=true;cap.SetCapturing(true);
+                recording=true;keyRowMouseMask=0;cap.SetCapturing(true);
                 if(!cap.IsKeyboardFocused)cap.Focus();
             };
             cap=new KeyCap(begin){Focusable=true,Margin=new Thickness(0,0,10,0)};
@@ -1147,14 +1170,14 @@ partial class Strip
             var prop=props[key];
             Action refresh=delegate{
                 object value=prop.GetValue(Draft);
-                string text=prop.Converter.ConvertToInvariantString(value);
+                string text=value is Keys?FormatShortcut((Keys)value):value==null?"":FormatShortcut(ParseShortcut(prop.Converter.ConvertToInvariantString(value)));
                 bool unset=value==null||(value is Keys&&(Keys)value==Keys.None)||
                     String.IsNullOrWhiteSpace(text)||text=="None"||text=="Keys.None";
                 cap.SetText(unset?"未设置":text);
             };
             refresh();
             cap.GotKeyboardFocus+=delegate{if(!recording)begin();};
-            cap.LostKeyboardFocus+=delegate{recording=false;cap.SetCapturing(false);};
+            cap.LostKeyboardFocus+=delegate{recording=false;keyRowMouseMask=0;cap.SetCapturing(false);};
             cap.PreviewKeyDown+=(s,e)=>{
                 if(!recording)return;
                 var k=e.Key==Key.System?e.SystemKey:e.Key;
@@ -1165,14 +1188,149 @@ partial class Strip
                 if(k==Key.LeftCtrl||k==Key.RightCtrl||k==Key.LeftShift||k==Key.RightShift||k==Key.LeftAlt||k==Key.RightAlt)return;
                 Keys data=(Keys)KeyInterop.VirtualKeyFromKey(k);
                 if(allowModifiers)data|=Forms.Control.ModifierKeys;
+                if(keyRowMouseMask!=0)data=MakeMouseShortcut(data,keyRowMouseMask);
                 string id=key=="老板键"?"window-hide":key=="上一步"?"read-prev":key=="下一步"?"read-next":key=="上一章"?"read-prev-chapter":"read-next-chapter";
                 if(reader.ShortcutConflict(Draft,id,data)!=null)return;
-                prop.SetValue(Draft,prop.PropertyType==typeof(Keys)?(object)data:new Forms.KeysConverter().ConvertToInvariantString(data));
+                prop.SetValue(Draft,prop.PropertyType==typeof(Keys)?(object)data:SerializeShortcut(data));
                 refresh();
-                recording=false;cap.SetCapturing(false);
+                recording=false;keyRowMouseMask=0;cap.SetCapturing(false);
                 Preview();
             };
+            cap.PreviewMouseDown+=(s,e)=>{
+                if(!recording)return;
+                int bit=ShortcutMouseBit(e.ChangedButton);if(bit==0)return;
+                keyRowMouseMask|=bit;e.Handled=true;
+            };
+            cap.PreviewMouseUp+=(s,e)=>{
+                if(!recording)return;
+                int bit=ShortcutMouseBit(e.ChangedButton);if(bit==0)return;
+                e.Handled=true;int completed=keyRowMouseMask;keyRowMouseMask&=~bit;if(completed==0)return;
+                Keys data=MakeMouseShortcut(allowModifiers?Forms.Control.ModifierKeys:Keys.None,completed);
+                if(IsUnsupportedStandaloneMouseShortcut(data))return;
+                string id=key=="老板键"?"window-hide":key=="上一步"?"read-prev":key=="下一步"?"read-next":key=="上一章"?"read-prev-chapter":"read-next-chapter";
+                if(reader.ShortcutConflict(Draft,id,data)!=null)return;
+                prop.SetValue(Draft,prop.PropertyType==typeof(Keys)?(object)data:SerializeShortcut(data));
+                refresh();recording=false;keyRowMouseMask=0;cap.SetCapturing(false);Preview();
+            };
             return ReaderPanel.Row(label??key,cap,90);
+        }
+        TextBlock hiddenPixelStatus;
+        readonly TextBox[] hiddenImageRegionInputs=new TextBox[4];
+        bool syncingHiddenImageRegion;
+        double[] HiddenImageRegionValues()
+        {
+            var value=new double[]{0,0,1,1};string[] parts=(Draft.隐藏常显图片区域??"").Split(',');
+            for(int i=0;i<4&&i<parts.Length;i++)Double.TryParse(parts[i],NumberStyles.Float,CultureInfo.InvariantCulture,out value[i]);
+            value[0]=Math.Max(0,Math.Min(0.99,value[0]));value[1]=Math.Max(0,Math.Min(0.99,value[1]));
+            value[2]=Math.Max(0.001,Math.Min(1-value[0],value[2]));value[3]=Math.Max(0.001,Math.Min(1-value[1],value[3]));return value;
+        }
+        void RefreshHiddenImageRegionInputs()
+        {
+            if(hiddenImageRegionInputs[0]==null)return;
+            double[] values=HiddenImageRegionValues();syncingHiddenImageRegion=true;
+            try{for(int i=0;i<4;i++)hiddenImageRegionInputs[i].Text=(values[i]*100).ToString("0.##",CultureInfo.InvariantCulture);}finally{syncingHiddenImageRegion=false;}
+        }
+        StackPanel HiddenImageRegionRow()
+        {
+            var box=new StackPanel();Fields["隐藏常显图片区域"]=box;
+            var pick=Ui.Button("从主界面框选",null,delegate{StartHiddenImageAreaSelection();});box.Children.Add(pick);
+            var grid=new UniformGrid{Rows=1,Columns=4,Margin=new Thickness(0,5,0,0)};
+            string[] labels={"左","上","宽","高"};
+            for(int i=0;i<4;i++){
+                int index=i;var cell=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,0,4,0)};
+                cell.Children.Add(Ui.Label(labels[i],Ui.FgDim,10.5));
+                var input=ReaderPanel.Field("",false);input.Width=38;input.TextAlignment=TextAlignment.Center;input.Margin=new Thickness(2,0,0,0);input.MaxLength=7;cell.Children.Add(input);hiddenImageRegionInputs[i]=input;
+                input.TextChanged+=delegate{
+                    if(syncingHiddenImageRegion)return;double[] values=new double[4];
+                    for(int n=0;n<4;n++)if(!Double.TryParse(hiddenImageRegionInputs[n].Text.Trim().Replace(',','.'),NumberStyles.Float,CultureInfo.InvariantCulture,out values[n]))return;
+                    if(values[2]<=0||values[3]<=0)return;
+                    double x=Math.Max(0,Math.Min(99,values[0]/100)),y=Math.Max(0,Math.Min(99,values[1]/100));
+                    double w=Math.Max(0.1,Math.Min(100-values[0],values[2]))/100,h=Math.Max(0.1,Math.Min(100-values[1],values[3]))/100;
+                    Draft.隐藏常显图片区域=String.Join(",",new[]{x,y,w,h}.Select(v=>v.ToString("0.######",CultureInfo.InvariantCulture)).ToArray());Preview();
+                };
+                input.PreviewMouseWheel+=(s,e)=>{
+                    double current;if(!Double.TryParse(input.Text.Trim().Replace(',','.'),NumberStyles.Float,CultureInfo.InvariantCulture,out current))return;
+                    double next=Math.Max(0,Math.Min(100,current+(e.Delta>0?0.1:-0.1)));input.Text=next.ToString("0.##",CultureInfo.InvariantCulture);e.Handled=true;
+                };
+                grid.Children.Add(cell);
+            }
+            box.Children.Add(grid);RefreshHiddenImageRegionInputs();return box;
+        }
+        void StartHiddenImageAreaSelection()
+        {
+            Dialog.Hide();reader.BeginHiddenImageAreaSelection(delegate{
+                if(Dialog.IsVisible)return;Dialog.Show();Dialog.Activate();RefreshHiddenImageRegionInputs();Preview();
+            });
+        }
+        void EditHiddenImageCrop()
+        {
+            string path=Draft.隐藏常显图片??"";if(path.Length==0||!File.Exists(path)){Forms.MessageBox.Show(Dialog,"请先选择一张有效图片。","裁剪图片",Forms.MessageBoxButtons.OK,Forms.MessageBoxIcon.Information);return;}
+            System.Windows.Media.Imaging.BitmapImage image;
+            try{image=new System.Windows.Media.Imaging.BitmapImage();image.BeginInit();image.CacheOption=System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;image.UriSource=new Uri(path,UriKind.Absolute);image.EndInit();image.Freeze();}catch(Exception ex){Forms.MessageBox.Show(Dialog,"无法加载图片："+ex.Message,"裁剪图片",Forms.MessageBoxButtons.OK,Forms.MessageBoxIcon.Warning);return;}
+            const double stageW=500,stageH=340;double fit=Math.Min(stageW/image.Width,stageH/image.Height),drawW=image.Width*fit,drawH=image.Height*fit,offX=(stageW-drawW)/2,offY=(stageH-drawH)/2;
+            double[] crop={0,0,1,1};string[] parts=(Draft.隐藏常显图片裁剪??"").Split(',');
+            if(parts.Length==4)for(int i=0;i<4;i++)Double.TryParse(parts[i],NumberStyles.Float,CultureInfo.InvariantCulture,out crop[i]);
+            crop[0]=Math.Max(0,Math.Min(1,crop[0]));crop[1]=Math.Max(0,Math.Min(1,crop[1]));crop[2]=Math.Max(0.01,Math.Min(1-crop[0],crop[2]));crop[3]=Math.Max(0.01,Math.Min(1-crop[1],crop[3]));
+            var dialog=new ReaderPanel(reader,"裁剪图片",560){Owner=Dialog};
+            var stage=new Canvas{Width=stageW,Height=stageH,Background=Ui.PanelBg,ClipToBounds=true,Cursor=Cursors.Cross};
+            var preview=new Image{Source=image,Width=drawW,Height=drawH,Stretch=Stretch.Fill};Canvas.SetLeft(preview,offX);Canvas.SetTop(preview,offY);stage.Children.Add(preview);
+            var shade=new System.Windows.Shapes.Rectangle{Width=drawW,Height=drawH,Fill=Ui.Solid(Color.FromArgb(90,0,0,0)),IsHitTestVisible=false};Canvas.SetLeft(shade,offX);Canvas.SetTop(shade,offY);stage.Children.Add(shade);
+            var selection=new Border{Background=Ui.AccentSoft,BorderBrush=Ui.Accent,BorderThickness=new Thickness(2),IsHitTestVisible=false};stage.Children.Add(selection);
+            Action refresh=delegate{Canvas.SetLeft(selection,offX+crop[0]*drawW);Canvas.SetTop(selection,offY+crop[1]*drawH);selection.Width=Math.Max(1,crop[2]*drawW);selection.Height=Math.Max(1,crop[3]*drawH);};
+            refresh();bool dragging=false;double startX=0,startY=0;
+            Func<Point,Point> normalized=delegate(Point p){return new Point(Math.Max(0,Math.Min(1,(p.X-offX)/drawW)),Math.Max(0,Math.Min(1,(p.Y-offY)/drawH)));};
+            Action<Point,Point> setCrop=delegate(Point a,Point b){crop[0]=Math.Min(a.X,b.X);crop[1]=Math.Min(a.Y,b.Y);crop[2]=Math.Max(0.01,Math.Abs(b.X-a.X));crop[3]=Math.Max(0.01,Math.Abs(b.Y-a.Y));if(crop[0]+crop[2]>1)crop[0]=1-crop[2];if(crop[1]+crop[3]>1)crop[1]=1-crop[3];refresh();};
+            stage.MouseLeftButtonDown+=delegate(object s,MouseButtonEventArgs e){var p=normalized(e.GetPosition(stage));startX=p.X;startY=p.Y;dragging=true;stage.CaptureMouse();setCrop(p,p);e.Handled=true;};
+            stage.MouseMove+=delegate(object s,MouseEventArgs e){if(!dragging)return;setCrop(new Point(startX,startY),normalized(e.GetPosition(stage)));};
+            stage.MouseLeftButtonUp+=delegate(object s,MouseButtonEventArgs e){if(!dragging)return;dragging=false;stage.ReleaseMouseCapture();setCrop(new Point(startX,startY),normalized(e.GetPosition(stage)));e.Handled=true;};
+            dialog.Body.Children.Add(ReaderPanel.Card(ReaderPanel.Note("在图片上按住左键拖动，框选需要保留的裁剪区域。"),stage));
+            dialog.ActionButton("重置",delegate{crop[0]=0;crop[1]=0;crop[2]=1;crop[3]=1;refresh();},false,true);
+            dialog.ActionButton("取消",dialog.Close);
+            var culture=System.Globalization.CultureInfo.InvariantCulture;
+            dialog.ActionButton("确定",delegate{Draft.隐藏常显图片裁剪=String.Join(",",new[]{crop[0].ToString("0.######",culture),crop[1].ToString("0.######",culture),crop[2].ToString("0.######",culture),crop[3].ToString("0.######",culture)});Preview();dialog.Close();},true);
+            dialog.ShowDialog();
+        }
+        void UpdateHiddenPixelStatus()
+        {
+            if(hiddenPixelStatus!=null)hiddenPixelStatus.Text="已选择 "+reader.HiddenOverlayPoints().Count+" 个像素";
+        }
+        StackPanel HiddenOverlayRows()
+        {
+            var panel=new StackPanel();
+            panel.Children.Add(Switch("边框隐藏常显","边框线常显"));
+            string[] modes={"关闭","自定义图片","主界面像素"};
+            panel.Children.Add(DropdownChoice("隐藏常显模式","隐藏常显图案",modes,Math.Max(0,Array.IndexOf(modes,Draft.隐藏常显模式)),i=>Draft.隐藏常显模式=modes[i]));
+            var image=ReaderPanel.Field(Draft.隐藏常显图片??"");Fields["隐藏常显图片"]=image;
+            image.TextChanged+=delegate{Draft.隐藏常显图片=image.Text;Preview();};
+            var browse=Ui.Button("浏览…",null,delegate{
+                using(var f=new Forms.OpenFileDialog{Title="选择隐藏后常显图片",Filter="图片 (*.png;*.jpg;*.jpeg;*.bmp;*.gif)|*.png;*.jpg;*.jpeg;*.bmp;*.gif|所有文件 (*.*)|*.*"})
+                    if(f.ShowDialog(Dialog)==Forms.DialogResult.OK)image.Text=f.FileName;
+            });
+            var crop=Ui.Button("裁剪…","拖动框选要保留的图片区域",EditHiddenImageCrop);Fields["隐藏常显图片裁剪"]=crop;
+            var imageBox=new DockPanel();DockPanel.SetDock(browse,System.Windows.Controls.Dock.Right);imageBox.Children.Add(browse);DockPanel.SetDock(crop,System.Windows.Controls.Dock.Right);imageBox.Children.Add(crop);imageBox.Children.Add(ReaderPanel.Well(image));
+            panel.Children.Add(FieldRow("隐藏常显图片","图片文件",imageBox));
+            panel.Children.Add(FieldRow("隐藏常显图片区域","显示区域",HiddenImageRegionRow()));
+            panel.Children.Add(Slider("隐藏常显图片大小","图片大小","%"));
+            var pick=Ui.Button("从主界面选择",null,delegate{StartHiddenPixelPicking();});
+            Fields["隐藏常显像素"]=pick;
+            hiddenPixelStatus=Ui.Label("",Ui.FgDim,11.5);hiddenPixelStatus.Margin=new Thickness(8,0,8,0);hiddenPixelStatus.VerticalAlignment=VerticalAlignment.Center;
+            var clear=Ui.Button("清除",null,delegate{Draft.隐藏常显像素="";UpdateHiddenPixelStatus();Preview();});
+            var pixelBox=new DockPanel();DockPanel.SetDock(clear,System.Windows.Controls.Dock.Right);pixelBox.Children.Add(clear);
+            DockPanel.SetDock(hiddenPixelStatus,System.Windows.Controls.Dock.Right);pixelBox.Children.Add(hiddenPixelStatus);pixelBox.Children.Add(pick);
+            panel.Children.Add(FieldRow("隐藏常显像素","主界面像素",pixelBox));
+            panel.Children.Add(Slider("隐藏常显像素粗细","像素粗细","px"));
+            panel.Children.Add(Palette("隐藏常显颜色","像素颜色","#FF0000 #FFFFFF #000000 #5B9BFF #22C55E #F59E0B #A855F7"));
+            panel.Children.Add(Slider("隐藏常显不透明度","图案不透明度","%"));
+            UpdateHiddenPixelStatus();
+            return panel;
+        }
+        void StartHiddenPixelPicking()
+        {
+            UpdateHiddenPixelStatus();Dialog.Hide();
+            reader.BeginHiddenPixelPicking(delegate{
+                if(Dialog.IsVisible)return;
+                Dialog.Show();Dialog.Activate();UpdateHiddenPixelStatus();Preview();
+            });
         }
         Grid TextField(string key,string label=null)
         {

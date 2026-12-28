@@ -55,7 +55,7 @@ function Test-Panel([string]$method,[object[]]$parameters=@(),[string]$command='
             if(!$d){throw "弹窗未出现 $method"}
             $script:opened=$true
             if($method -eq 'About'){
-                if($d.Title -ne '墨行 · 本地阅读器  V1.0.2'){throw '关于标题缺少版本号 V1.0.2'}
+                if($d.Title -ne '墨行 · 本地阅读器  V1.0.3'){throw '关于标题缺少版本号 V1.0.3'}
                 $nodes=@(Get-VisualTreeNodes $d)
                 $content=$nodes | Where-Object {$_ -is [Windows.Controls.StackPanel] -and [Windows.Automation.AutomationProperties]::GetName($_) -eq 'AboutContent'} | Select-Object -First 1
                 if(!$content -or $content.Children.Count -ne 4){throw '关于内容布局不完整'}

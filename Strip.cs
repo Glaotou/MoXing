@@ -71,7 +71,7 @@ Width=(int)(N("logicalWidth",525)*1.2);Font=new Font("微软雅黑",N("logicalFo
 
  timer.Tick+=delegate{AutoTurn(1);};
  InitPointer();
- MouseDoubleClick+=(s,e)=>{if(e.Button==MouseButtons.Left&&ResizeEdges(e.Location)==Edges.None){if(opt.双击隐藏窗口)Toggle();else Play();}};
+ MouseDoubleClick+=(s,e)=>{if(pickingHiddenPixels||selectingHiddenImageArea)return;if(e.Button==MouseButtons.Left&&ResizeEdges(e.Location)==Edges.None){if(opt.双击隐藏窗口)Toggle();else Play();}};
  AllowDrop=true;DragEnter+=(s,e)=>{if(e.Data.GetDataPresent(DataFormats.FileDrop))e.Effect=DragDropEffects.Copy;};
  DragDrop+=(s,e)=>Open(((string[])e.Data.GetData(DataFormats.FileDrop))[0]);
  InitFeatures();
@@ -90,6 +90,7 @@ Width=(int)(N("logicalWidth",525)*1.2);Font=new Font("微软雅黑",N("logicalFo
  protected override void WndProc(ref Message m){
  if(m.Msg==0x0014){m.Result=new IntPtr(1);return;}
  if(m.Msg==0x007B){ // WM_CONTEXTMENU, including Shift+F10
+ if(pickingHiddenPixels||selectingHiddenImageArea){FinishHiddenPixelPicking();return;}
  if(!pass&&!ContentHidden&&!dragging&&Visible)ShowMainMenu();
  return;
  }

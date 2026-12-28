@@ -123,6 +123,7 @@ public class Preferences{
  [Category("样式")]public Color 阅读边框颜色{get;set;}
  [Category("样式")]public double 阅读边框不透明度{get;set;}
  [Category("样式")]public bool 阅读边框跟随文字透明度{get;set;}
+ [Category("样式")]public bool 边框隐藏常显{get;set;}
  [Category("样式")]public double 上边距{get;set;}
  [Category("样式")]public double 下边距{get;set;}
  [Category("样式")]public double 左边距{get;set;}
@@ -132,6 +133,15 @@ public class Preferences{
  [Browsable(false)]public int 末行可见像素{get;set;}
  [Browsable(false)]public bool 显示行号{get;set;}
  [Category("排版")]public int 首行缩进{get;set;}
+ [Category("排版")]public string 隐藏常显模式{get;set;}
+ [Category("排版")]public string 隐藏常显图片{get;set;}
+ [Category("排版")]public string 隐藏常显图片区域{get;set;}
+ [Category("排版")]public double 隐藏常显图片大小{get;set;}
+ [Category("排版")]public string 隐藏常显图片裁剪{get;set;}
+ [Category("排版")]public string 隐藏常显像素{get;set;}
+ [Category("排版")]public double 隐藏常显像素粗细{get;set;}
+ [Category("排版")]public Color 隐藏常显颜色{get;set;}
+ [Category("排版")]public double 隐藏常显不透明度{get;set;}
  [Category("通用")]public bool 自动换行{get;set;}
  [Category("通用")]public bool 不留空行{get;set;}
  [Category("翻页与计时")]public double 透明度滚轮步长{get;set;}
@@ -217,6 +227,7 @@ public class Preferences{
  [Browsable(false)]public string 折叠面板状态{get;set;}
  public Preferences(){
   折叠面板状态="";
+  边框隐藏常显=false;隐藏常显模式="关闭";隐藏常显图片="";隐藏常显图片区域="0,0,1,1";隐藏常显图片大小=100;隐藏常显图片裁剪="0,0,1,1";隐藏常显像素="";隐藏常显像素粗细=1;隐藏常显颜色=Color.Red;隐藏常显不透明度=100;
   留白同步调整=true;上留白=下留白=左留白=右留白=16;
   进度条位置="下";进度条方向="从左到右";透明度滚轮步长=5;
  CustomTemplate1=CustomTemplate2=CustomTemplate3=CustomTemplate4="";CustomTemplateName1=CustomTemplateName2=CustomTemplateName3=CustomTemplateName4="";快捷命令="";快捷键版本=true;MouseRevealButton="Middle";跟随系统主题=true;日间模式=true;朗读语音="";朗读音量=100;朗读音调=0;朗读停顿=0;
@@ -248,7 +259,12 @@ partial class Strip{
  int ContentWidth{get{int windowWidth=pendingBounds.HasValue?pendingBounds.Value.Width:Width;return Math.Max(1,windowWidth-Math.Max(0,marginLeft)-Math.Max(0,marginRight)-padLeft-padRight);}}
  string conflicts="";
  bool hotkeysSuspended;
+ System.Threading.Timer mouseShortcutTimer;
+ readonly Dictionary<Keys,bool> mouseShortcutState=new Dictionary<Keys,bool>();
  readonly Dictionary<int,string> hotkeyCommands=new Dictionary<int,string>();
+ const int MouseShortcutFlag=0x10000000;
+ const int MouseShortcutShift=20;
+ const Keys ShortcutModifierMask=Keys.Control|Keys.Alt|Keys.Shift;
  static readonly Dictionary<string,string> CommandLabels=new Dictionary<string,string>{
   {"read-prev","上一步"},{"read-next","下一步"},{"read-prev-chapter","上一章"},{"read-next-chapter","下一章"},
   {"file-open","打开文件"},{"recent-local","我的书架"},{"chapters","章节目录"},
@@ -299,7 +315,7 @@ partial class Strip{
  void HideReader(){
  Stop();cue.Stop();userAwayHidden=true;attachUserHidden=true;
  if(Capture)Capture=false;
- Hide();
+ if(HasPersistentHiddenVisual)Repaint();else Hide();
  }
  void RestoreReader(){
  if(attachTarget!=null&&attachAutoHidden)return;
@@ -308,7 +324,7 @@ partial class Strip{
  }
  void InitFeatures(){
  opt.背景色=BackColor;opt.文字色=ForeColor;opt.宽度=N("logicalWidth",525);opt.不透明度=N("alpha",100);
- foreach(PropertyDescriptor p in TypeDescriptor.GetProperties(opt)){var a=db.Attribute("option"+p.Name);if(a!=null)try{p.SetValue(opt,p.Converter.ConvertFromInvariantString(a.Value));}catch{}}
+ foreach(PropertyDescriptor p in TypeDescriptor.GetProperties(opt)){var a=db.Attribute("option"+p.Name);if(a!=null)try{p.SetValue(opt,p.PropertyType==typeof(Keys)?ParseShortcut(a.Value):p.Converter.ConvertFromInvariantString(a.Value));}catch{}}
   int borderVersion=(int?)db.Attribute("option边线版本")??0;
   if(borderVersion==0){opt.边线高度=7;opt.边线长度=50;opt.循环间隔=200;opt.边线颜色一=Color.Red;opt.边线颜色二=Color.Blue;opt.边线版本=4;}
   else if(borderVersion<4){if(db.Attribute("option边线长度")==null||opt.边线长度==14)opt.边线长度=50;opt.边线版本=4;}
@@ -344,16 +360,49 @@ partial class Strip{
 
  InitTimers();
   KeyDown+=(s,e)=>{
+  if((pickingHiddenPixels||selectingHiddenImageArea)&&e.KeyCode==Keys.Escape){FinishHiddenPixelPicking();e.SuppressKeyPress=true;e.Handled=true;return;}
   if(e.KeyCode==Keys.Escape&&e.Modifiers==Keys.None&&DateTime.UtcNow>=ignoreEscapeUntil)Toggle();
   else{string command=CommandForShortcut(opt,e.KeyData);if(command!=null){PerformCommand(command);e.SuppressKeyPress=true;e.Handled=true;}}};
- Apply();Shown+=delegate{tray.Visible=opt.显示托盘图标;};
+ Apply();
+ mouseShortcutTimer=new System.Threading.Timer(PollMouseShortcuts,null,60,15);
+ Shown+=delegate{tray.Visible=opt.显示托盘图标;};
+ }
+ static bool IsMouseShortcut(Keys key){return ((int)key&MouseShortcutFlag)!=0;}
+ static int ShortcutMouseMask(Keys key){return IsMouseShortcut(key)?(((int)key>>MouseShortcutShift)&31):0;}
+ static Keys MakeMouseShortcut(Keys keyboardData,int mouseMask)
+ {
+  int modifiers=(int)keyboardData&(int)ShortcutModifierMask,keyCode=(int)keyboardData&0xFFFF;
+  return (Keys)(MouseShortcutFlag|modifiers|((mouseMask&31)<<MouseShortcutShift)|keyCode);
+ }
+ static bool IsUnsupportedStandaloneMouseShortcut(Keys key)
+ {
+  if(!IsMouseShortcut(key))return false;
+  int mouse=ShortcutMouseMask(key),modifiers=(int)key&(int)ShortcutModifierMask,keyCode=(int)key&0xFFFF;
+  return mouse!=0&&keyCode==0&&modifiers==0&&(mouse==1||mouse==2);
  }
  static Keys ParseShortcut(string text)
  {
   if(String.IsNullOrWhiteSpace(text))return Keys.None;
+  int raw;
+  if(Int32.TryParse(text.Trim(),System.Globalization.NumberStyles.Integer,System.Globalization.CultureInfo.InvariantCulture,out raw)&&(raw&MouseShortcutFlag)!=0)return (Keys)raw;
   try{return (Keys)new KeysConverter().ConvertFromInvariantString(text);}catch{return Keys.None;}
  }
- static string FormatShortcut(Keys key){return key==Keys.None?"":new KeysConverter().ConvertToString(key);}
+ static string FormatShortcut(Keys key)
+ {
+  if(key==Keys.None)return "";
+  if(!IsMouseShortcut(key))return new KeysConverter().ConvertToString(key);
+  var parts=new List<string>();
+  if((key&Keys.Control)!=0)parts.Add("Ctrl");if((key&Keys.Alt)!=0)parts.Add("Alt");if((key&Keys.Shift)!=0)parts.Add("Shift");
+  Keys code=(Keys)((int)key&0xFFFF);if(code!=Keys.None)parts.Add(new KeysConverter().ConvertToString(code));
+  int mouse=ShortcutMouseMask(key);
+  if((mouse&1)!=0)parts.Add("左键");if((mouse&2)!=0)parts.Add("右键");if((mouse&4)!=0)parts.Add("中键");
+  if((mouse&8)!=0)parts.Add("侧键1");if((mouse&16)!=0)parts.Add("侧键2");
+  return String.Join("+",parts.ToArray());
+ }
+ static string SerializeShortcut(Keys key)
+ {
+  return key==Keys.None?"":IsMouseShortcut(key)?((int)key).ToString(System.Globalization.CultureInfo.InvariantCulture):new KeysConverter().ConvertToString(key);
+ }
  static Dictionary<string,Keys> ReadCommandShortcuts(Preferences p)
  {
   var result=new Dictionary<string,Keys>();
@@ -373,7 +422,7 @@ partial class Strip{
  }
  static void WriteCommandShortcuts(Preferences p,Dictionary<string,Keys> shortcuts)
  {
-  p.快捷命令=String.Join(";",shortcuts.Where(x=>x.Key!="window-hide"&&x.Key!="read-prev"&&x.Key!="read-next"&&x.Key!="read-prev-chapter"&&x.Key!="read-next-chapter"&&x.Value!=Keys.None).OrderBy(x=>x.Key).Select(x=>x.Key+"="+FormatShortcut(x.Value)).ToArray());
+  p.快捷命令=String.Join(";",shortcuts.Where(x=>x.Key!="window-hide"&&x.Key!="read-prev"&&x.Key!="read-next"&&x.Key!="read-prev-chapter"&&x.Key!="read-next-chapter"&&x.Value!=Keys.None).OrderBy(x=>x.Key).Select(x=>x.Key+"="+SerializeShortcut(x.Value)).ToArray());
  }
  Keys CommandShortcut(Preferences p,string id)
  {
@@ -385,7 +434,7 @@ partial class Strip{
  {
   Dictionary<string,Keys> shortcuts=ReadCommandShortcuts(p);
   if(key==Keys.None)shortcuts.Remove(id);else shortcuts[id]=key;
-  if(id=="window-hide")p.老板键=key==Keys.None?"":FormatShortcut(key);
+  if(id=="window-hide")p.老板键=SerializeShortcut(key);
   else if(id=="read-prev")p.上一步=key;
   else if(id=="read-next")p.下一步=key;
   else if(id=="read-prev-chapter")p.上一章=key;
@@ -394,8 +443,9 @@ partial class Strip{
  }
  string ShortcutConflict(Preferences p,string id,Keys candidate)
  {
-  if(candidate==Keys.None||(candidate&Keys.KeyCode)==Keys.None)return null;
-  Keys modifiers=candidate&Keys.Modifiers;
+  if(candidate==Keys.None||(!IsMouseShortcut(candidate)&&(candidate&Keys.KeyCode)==Keys.None))return null;
+  if(IsUnsupportedStandaloneMouseShortcut(candidate))return "不可单独使用左键或右键";
+  Keys modifiers=candidate&ShortcutModifierMask;
   if(modifiers==Keys.None&&candidate==Keys.Escape)return "隐藏/显示";
   if(candidate==(Keys.Control|Keys.Alt|Keys.Q)&&id!="window-hide")return "隐藏/显示";
   foreach(var item in ReadCommandShortcuts(p))if(item.Key!=id&&item.Value==candidate)return CommandLabels.ContainsKey(item.Key)?CommandLabels[item.Key]:item.Key;
@@ -405,6 +455,44 @@ partial class Strip{
  {
   foreach(var item in ReadCommandShortcuts(p))if(item.Value==data)return item.Key;
   return null;
+ }
+ int CurrentMouseMask()
+ {
+  int mask=0;
+  if((GetAsyncKeyState(0x01)&0x8000)!=0)mask|=1;if((GetAsyncKeyState(0x02)&0x8000)!=0)mask|=2;
+  if((GetAsyncKeyState(0x04)&0x8000)!=0)mask|=4;if((GetAsyncKeyState(0x05)&0x8000)!=0)mask|=8;if((GetAsyncKeyState(0x06)&0x8000)!=0)mask|=16;
+  return mask;
+ }
+ Keys CurrentModifierKeys()
+ {
+  Keys modifiers=Keys.None;
+  if((GetAsyncKeyState(0x11)&0x8000)!=0)modifiers|=Keys.Control;
+  if((GetAsyncKeyState(0x10)&0x8000)!=0)modifiers|=Keys.Shift;
+  if((GetAsyncKeyState(0x12)&0x8000)!=0)modifiers|=Keys.Alt;
+  return modifiers;
+ }
+ bool MouseShortcutPressed(Keys shortcut)
+ {
+  if(!IsMouseShortcut(shortcut))return false;
+  if(CurrentMouseMask()!=ShortcutMouseMask(shortcut))return false;
+  if((CurrentModifierKeys()&ShortcutModifierMask)!=(shortcut&ShortcutModifierMask))return false;
+  int keyCode=(int)shortcut&0xFFFF;
+  return keyCode==0||(GetAsyncKeyState(keyCode)&0x8000)!=0;
+ }
+ void PollMouseShortcuts(object ignored)
+ {
+  var shortcuts=ReadCommandShortcuts(opt);
+  foreach(Keys stale in mouseShortcutState.Keys.Where(key=>!shortcuts.ContainsValue(key)).ToArray())mouseShortcutState.Remove(stale);
+  foreach(var item in shortcuts){
+   if(!IsMouseShortcut(item.Value))continue;
+   bool down=MouseShortcutPressed(item.Value),was;mouseShortcutState.TryGetValue(item.Value,out was);mouseShortcutState[item.Value]=down;
+   if(!down||was||hotkeysSuspended||editing||IsDisposed||Disposing)continue;
+   string id=item.Key;Keys expected=item.Value;
+   try{BeginInvoke(new Action(delegate{
+    if(IsDisposed||Disposing||hotkeysSuspended||editing)return;
+    Keys current;if(ReadCommandShortcuts(opt).TryGetValue(id,out current)&&current==expected)PerformCommand(id);
+   }));}catch{}
+  }
  }
  void PerformCommand(string id)
  {
@@ -431,6 +519,7 @@ partial class Strip{
   ClearCommandHotkeys();conflicts="";if(hotkeysSuspended)return;
   var limited=new List<string>();
   foreach(var item in ReadCommandShortcuts(opt)){
+   if(IsMouseShortcut(item.Value))continue;
    uint modifiers=HotkeyModifiers(item.Value);if(modifiers==0)continue;
    if(item.Key=="window-hide"&&item.Value==(Keys.Control|Keys.Alt|Keys.Q))continue;
    int id=100+hotkeyCommands.Count;
@@ -440,6 +529,7 @@ partial class Strip{
   if(limited.Count>0)conflicts="\n仅窗口内有效："+String.Join("、",limited);
  }
  void Shutdown(){
+try{if(mouseShortcutTimer!=null)mouseShortcutTimer.Dispose();}catch(Exception ex){AppLog.Write("停止鼠标快捷键监听",ex);}
  try{if(attachTimer!=null)attachTimer.Stop();}catch(Exception ex){AppLog.Write("停止依附计时",ex);}
  try{if(idle!=null)idle.Stop();}catch(Exception ex){AppLog.Write("停止空闲计时",ex);}
  try{if(cue!=null)cue.Stop();}catch(Exception ex){AppLog.Write("停止启动提示",ex);}
@@ -528,7 +618,7 @@ partial class Strip{
   }
  }
  void StoreOptions(){
- foreach(PropertyDescriptor p in TypeDescriptor.GetProperties(opt))try{db.SetAttributeValue("option"+p.Name,p.Converter.ConvertToInvariantString(p.GetValue(opt)));}catch{if(p.Name!="字体")throw;}
+ foreach(PropertyDescriptor p in TypeDescriptor.GetProperties(opt))try{object value=p.GetValue(opt);db.SetAttributeValue("option"+p.Name,p.PropertyType==typeof(Keys)?SerializeShortcut((Keys)value):p.Converter.ConvertToInvariantString(value));}catch{if(p.Name!="字体")throw;}
  }
  void Apply(){ApplyPreferences(true);}
  void ApplyPreferences(bool persist){
@@ -562,6 +652,7 @@ partial class Strip{
  int deltaLeft=newMarginLeft+padLeft-oldOuterLeft,deltaTop=newMarginTop+padTop-oldOuterTop;
  Point targetLocation=new Point(Left-deltaLeft,Top-deltaTop);
  BackColor=opt.背景色;ForeColor=opt.文字色;Font=opt.字体;
+ UpdateHiddenOverlayImage();
  int targetWidth=(int)Math.Round(opt.宽度*1.2)+padLeft+padRight+marginLeft+marginRight;
  ResetHistoryIfLayoutChanged(Math.Max(1,targetWidth-padLeft-padRight-marginLeft-marginRight));
  if(!Visible)Width=targetWidth;
