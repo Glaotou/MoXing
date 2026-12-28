@@ -479,7 +479,7 @@ partial class Strip
             host.Children.Clear();pages.Clear();Fields.Clear();rows.Clear();sliderBars.Clear();shortcutHints.Clear();shortcutCaps.Clear();
             Fields["CustomTemplate1"]=new Border{Visibility=Visibility.Collapsed};Fields["CustomTemplate2"]=new Border{Visibility=Visibility.Collapsed};Fields["CustomTemplate3"]=new Border{Visibility=Visibility.Collapsed};Fields["CustomTemplate4"]=new Border{Visibility=Visibility.Collapsed};
             Fields["CustomTemplateName1"]=new Border{Visibility=Visibility.Collapsed};Fields["CustomTemplateName2"]=new Border{Visibility=Visibility.Collapsed};Fields["CustomTemplateName3"]=new Border{Visibility=Visibility.Collapsed};Fields["CustomTemplateName4"]=new Border{Visibility=Visibility.Collapsed};
-            foreach(string legacy in new[]{"上","下","左","右","自动播放","有声阅读","下一页","关键词","多行模式","快捷命令","快捷键版本","跟随系统主题","主按钮色","变色频率","边线版本","页眉内容","页脚内容","页眉位置","页脚位置","页眉页脚版本","页眉左样式","页眉中样式","页眉右样式","页脚左样式","页脚中样式","页脚右样式","字体文件","字体点数","阅读高度","托盘菜单版本","折叠面板状态"})Fields[legacy]=new Border{Visibility=Visibility.Collapsed};
+            foreach(string legacy in new[]{"上","下","左","右","自动播放","有声阅读","下一页","关键词","多行模式","快捷命令","快捷键版本","跟随系统主题","主按钮色","变色频率","边线版本","页眉内容","页脚内容","页眉位置","页脚位置","页眉页脚版本","页眉左样式","页眉中样式","页眉右样式","页脚左样式","页脚中样式","页脚右样式","字体文件","字体点数","阅读高度","托盘菜单版本","托盘图标默认版本","折叠面板状态"})Fields[legacy]=new Border{Visibility=Visibility.Collapsed};
             minimums.Clear();maximums.Clear();
             Theme.Selected=Draft.\u81ea\u5b9a\u4e49\u754c\u9762\u989c\u8272?-1:(Draft.\u8ddf\u968f\u7cfb\u7edf\u4e3b\u9898?0:(Draft.\u65e5\u95f4\u6a21\u5f0f?1:2));
             Fields["日间模式"]=Theme;

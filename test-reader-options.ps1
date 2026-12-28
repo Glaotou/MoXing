@@ -28,6 +28,21 @@ function Get-LogicalNodes($root){
     elseif($root -is [Windows.Controls.ContentControl] -and $root.Content -is [Windows.DependencyObject]){Get-LogicalNodes $root.Content}
 }
 function Test-Descendant($node,$ancestor){while($node){if([Object]::ReferenceEquals($node,$ancestor)){return $true};$node=$node.Parent};return $false}
+$legacyState="$folder\legacy-tray.xml"
+'<state option显示托盘图标="False" />' | Set-Content -LiteralPath $legacyState -Encoding UTF8
+$legacy=[Activator]::CreateInstance($type,@($legacyState))
+try{
+    $legacyOptions=$type.GetField('opt',36).GetValue($legacy)
+    Check ($legacyOptions.显示托盘图标 -and $legacyOptions.托盘图标默认版本 -eq 1) '旧版关闭托盘图标的设置在升级后默认开启一次'
+    $legacyOptions.显示托盘图标=$false
+    $type.GetMethod('Apply',36).Invoke($legacy,@())
+    $type.GetMethod('Save',36).Invoke($legacy,@())
+}finally{$type.GetMethod('Shutdown',36).Invoke($legacy,@());$legacy.Dispose()}
+$persisted=[Activator]::CreateInstance($type,@($legacyState))
+try{
+    $persistedOptions=$type.GetField('opt',36).GetValue($persisted)
+    Check (!$persistedOptions.显示托盘图标 -and $persistedOptions.托盘图标默认版本 -eq 1) '默认迁移只执行一次，之后仍保留用户手动关闭'
+}finally{$type.GetMethod('Shutdown',36).Invoke($persisted,@());$persisted.Dispose()}
 $dialog=$null
 try{
     $opt=Field opt;$opt.鼠标移出隐藏正文=$false;$opt.启动边线=$false
