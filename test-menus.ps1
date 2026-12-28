@@ -60,8 +60,11 @@ function Test-Panel([string]$method,[object[]]$parameters=@(),[string]$command='
                 $content=$nodes | Where-Object {$_ -is [Windows.Controls.StackPanel] -and [Windows.Automation.AutomationProperties]::GetName($_) -eq 'AboutContent'} | Select-Object -First 1
                 if(!$content -or $content.Children.Count -ne 4){throw '关于内容布局不完整'}
                 $note=$content.Children[0]
-                $expected='by: GongJunMing'+[char]10+'有问题请带上日志发送至1147768463@qq.com'+[char]10+[char]10+'开发这款软件的初心是市面上的软件都没有很细致的设置，如果你有想法，我来替你实现。'+[char]10+'生活已经很累了，希望大家可以偷点懒，毕竟摸鱼赚到的时间，才是真正属于自己的时间。'+[char]10+'最后祝大家摸鱼愉快！'
-                if($note.Text -ne $expected){throw '关于内容不正确'}
+                $expected='by: GongJunMing'+[char]10+'有问题请带上日志发送至1147768463@qq.com'+[char]10+[char]10+'发布页：https://github.com/Glaotou/MoXing'+[char]10+[char]10+'开发这款软件的初心是市面上的软件都没有很细致的设置，如果你有想法，我来替你实现。'+[char]10+'生活已经很累了，希望大家可以偷点懒，毕竟摸鱼赚到的时间，才是真正属于自己的时间。'+[char]10+'最后祝大家摸鱼愉快！'
+                $actualNoteText=-join @($note.Inlines | ForEach-Object {if($_ -is [Windows.Documents.Hyperlink]){-join @($_.Inlines | ForEach-Object {$_.Text})}else{$_.Text}})
+                if($actualNoteText -ne $expected){throw '关于内容不正确'}
+                $releaseLinks=@($note.Inlines | Where-Object {$_ -is [Windows.Documents.Hyperlink]})
+                if($releaseLinks.Count -ne 1 -or $releaseLinks[0].NavigateUri.AbsoluteUri -ne 'https://github.com/Glaotou/MoXing'){throw '关于发布页链接不正确'}
                 $blank=$content.Children[1]
                 $encouragement=$content.Children[2]
                 $code=$content.Children[3]

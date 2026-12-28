@@ -2,11 +2,13 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Collections.Generic;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Markup;
+using System.Windows.Navigation;
 using System.Globalization;
 using ReaderStyle;
 using Forms = System.Windows.Forms;
@@ -359,7 +361,17 @@ partial class Strip
         var d=new ReaderPanel(this,"墨行 · 本地阅读器  V1.0.2",345);
         var content=new StackPanel();
         System.Windows.Automation.AutomationProperties.SetName(content,"AboutContent");
-        content.Children.Add(ReaderPanel.Note("by: GongJunMing\n有问题请带上日志发送至1147768463@qq.com\n\n开发这款软件的初心是市面上的软件都没有很细致的设置，如果你有想法，我来替你实现。\n生活已经很累了，希望大家可以偷点懒，毕竟摸鱼赚到的时间，才是真正属于自己的时间。\n最后祝大家摸鱼愉快！"));
+        const string releasePage="https://github.com/Glaotou/MoXing";
+        var note=ReaderPanel.Note("");
+        note.Inlines.Clear();
+        note.Inlines.Add(new Run("by: GongJunMing\n有问题请带上日志发送至1147768463@qq.com\n\n发布页："));
+        var releaseLink=new Hyperlink(new Run(releasePage)){NavigateUri=new Uri(releasePage),Foreground=Ui.Accent,Cursor=Cursors.Hand};
+        releaseLink.RequestNavigate+=delegate(object sender,RequestNavigateEventArgs e){
+            try{System.Diagnostics.Process.Start(e.Uri.AbsoluteUri);}catch{}
+        };
+        note.Inlines.Add(releaseLink);
+        note.Inlines.Add(new Run("\n\n开发这款软件的初心是市面上的软件都没有很细致的设置，如果你有想法，我来替你实现。\n生活已经很累了，希望大家可以偷点懒，毕竟摸鱼赚到的时间，才是真正属于自己的时间。\n最后祝大家摸鱼愉快！"));
+        content.Children.Add(note);
         // 与正文 LineHeight 等高，形成紧邻鼓励语上方的一行留白。
         var blankLine=new Border{Height=18};
         System.Windows.Automation.AutomationProperties.SetName(blankLine,"AboutBlankLine");
